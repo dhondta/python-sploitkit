@@ -14,6 +14,8 @@ class Session(object):
         self.parent = kwargs.pop('parent')
         if isinstance(cmd, str):
             cmd = split(cmd)
+        self._cmd = cmd
+        self._named_pipes = []
         self._path = Path(self.parent.console._files.tempdir, "session", str(n), create=True)
         for i, s in enumerate(["stdin", "stdout", "stderr"]):
             fifo = str(self._path.joinpath(str(i)))
@@ -33,7 +35,7 @@ class Session(object):
         from subprocess import Popen
         kwargs['close_fds'] = True
         kwargs['preexec_fn'] = os.setsid  # NB: see subprocess' doc ; preexec_fn is not thread-safe
-        self._process = Popen(cmd, stdout=self._stdout, stderr=self._stderr, stdin=self._stdin, **kwargs) 
+        self._process = Popen(self._cmd, stdout=self._stdout, stderr=self._stderr, stdin=self._stdin, **kwargs) 
 
 
 class SessionsManager(object):
@@ -43,8 +45,8 @@ class SessionsManager(object):
         self.max = max_sessions
     
     def __delitem__(self, session_id):
-        self.__sessions[sessin_id] = None
-        while self.__sessions[-1] is None:
+        self.__sessions[int(session_id)] = None
+        while len(self.__sessions) > 0 and self.__sessions[-1] is None:
             self.__sessions.pop()
     
     def __getitem__(self, session_id):
@@ -62,15 +64,17 @@ class SessionsManager(object):
         return n
     
     def new(self, session):
-        for i, s in enumerate(self.__session):
+        for i, s in enumerate(self.__sessions):
             if s is None:
-                self.__session[i] = session
+                self.__sessions[i] = session
                 return session
-        self.__session.append(session)
+        self.__sessions.append(session)
         return session
     
     def process(self, cmd, **kwargs):
-        return self.new(Session(self, i+1, cmd, **kwargs))
+        # the new session takes the first free slot
+        n = next((i for i, s in enumerate(self.__sessions) if s is None), len(self.__sessions))
+        return self.new(Session(n, cmd, parent=self, **kwargs))
     
     def shell(self, shell_cls, *args, **kwargs):
         return self.new(shell_cls(*args, **kwargs))

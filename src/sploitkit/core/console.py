@@ -316,7 +316,7 @@ class Console(Entity, metaclass=MetaConsole):
         """ Execute commands from a .rc file. """
         with open(rcfile) as f:
             commands = [c.strip() for c in f]
-        return self.play(*commands, capture)
+        return self.play(*commands, capture=capture)
     
     def reset(self):
         """ Setup commands for the current level, reset bindings between commands and the current console then update
@@ -357,8 +357,8 @@ class Console(Entity, metaclass=MetaConsole):
             return True
         # now handle the command (and its validation if existing)
         try:
-            if hasattr(obj, "validate"):
-                obj.validate(*args)
+            if hasattr(obj, "_validate"):
+                obj._validate(*args)
             if name != "run" or self._run_if_defined("prerun"):
                 obj.run(*args)
                 if name == "run":
@@ -424,7 +424,14 @@ class Console(Entity, metaclass=MetaConsole):
         # gracefully close and chain this console instance
         self._close()
         return self
-    
+
+    # note: app_folder and workspace are defined on Console (not only on FrameworkConsole), so that commands used in
+    #        subconsoles (project, module, ...) can rely on them
+    @property
+    def app_folder(self):
+        """ Shortcut to the current application folder. """
+        return Path(self.config.option('APP_FOLDER').value)
+
     @property
     def logger(self):
         try:
@@ -471,10 +478,14 @@ class Console(Entity, metaclass=MetaConsole):
     def uptime(self):
         """ Get application's uptime. """
         t = datetime.now() - Console.parent._start_time
-        s = t.total_seconds()
-        h, _ = divmod(s, 3600)
+        h, _ = divmod(int(t.total_seconds()), 3600)
         m, s = divmod(_, 60)
         return f"{h:02}:{m:02}:{s:02}"
+
+    @property
+    def workspace(self):
+        """ Shortcut to the current workspace. """
+        return Path(self.config.option("WORKSPACE").value)
 
 
 class ConsoleDuplicate(Exception):
@@ -595,16 +606,6 @@ class FrameworkConsole(Console):
             self.logger.debug(f"Set logging to {l}")
     
     def _set_workspace(self):
-        """ Set a new APP_FOLDER, moving an old to the new one if necessary. """
+        """ Set a new WORKSPACE, moving an old to the new one if necessary. """
         self.__set_folder("WORKSPACE")
-    
-    @property
-    def app_folder(self):
-        """ Shortcut to the current application folder. """
-        return Path(self.config.option('APP_FOLDER').value)
-    
-    @property
-    def workspace(self):
-        """ Shortcut to the current workspace. """
-        return Path(self.config.option("WORKSPACE").value)
 

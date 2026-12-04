@@ -215,10 +215,13 @@ class Command(Entity, metaclass=MetaCommand):
         _ = subcls.level
         levels = [_] if not isinstance(_, (list, tuple)) else _
         n = subcls.name
-        # remove every reference in commands dictionary
+        names = ([] if subcls.alias_only else [n]) + list(subcls.aliases)
+        # remove every reference in commands dictionary (only if it still points to this command)
         for l in levels:
-            for n in [n] + subcls.aliases:
-                del Command.commands[l][n]
+            cmds = Command.commands.get(l, {})
+            for name in names:
+                if cmds.get(name) is subcls:
+                    del cmds[name]
         # remove the subclass instance from the subclasses registry
         try:
             Command.subclasses.remove(subcls)
@@ -232,7 +235,7 @@ class Command(Entity, metaclass=MetaCommand):
                 pass  # subcls may be a proxy Command-inherited class
         # if the level of commands is become empty, remove it
         for l in levels:
-            if len(Command.commands[l]) == 0:
+            if l in Command.commands and len(Command.commands[l]) == 0:
                 del Command.commands[l]
         logger.detail(f"Unregistered command '{l}/{n}'")
     

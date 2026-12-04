@@ -46,16 +46,15 @@ class Search(Command):
         keywords = shlex.split(text)
         data = [["Name", "Path", "Description"]]
         for m in Module.subclasses:
-            for k in keywords:
-                if m.search(k):
-                    data.append([m.name, m.path, m.description])
+            if any(m.search(k) for k in keywords):
+                data.append([m.name, m.path, m.description])
         if len(data) == 1:
             self.logger.error("No match found")
         else:
+            n = len(data) - 1  # counted before making the table, as BorderlessTable adds a separator row to data
             t = BorderlessTable(data, "Matching modules")
             print_formatted_text(t.table)
-            n = len(data) - 2
-            self.logger.info(f"{n} match{['', 'es'][n > 0]} found")
+            self.logger.info(f"{n} match{['', 'es'][n > 1]} found")
 
 
 class Show(Command):
@@ -123,10 +122,11 @@ class Show(Command):
             data = [["ID", "Description"]]
             for i, s in self.console._sessions:
                 data.append([str(i), getattr(s, "description", "<undefined>")])
-                print_formatted_text(BorderlessTable(data, "Open sessions"))
+            print_formatted_text(BorderlessTable(data, "Open sessions"))
     
     def set_keys(self):
-        if sum(1 for _ in self.console._files.list) > 0:
+        # any() stops at the first file instead of walking the whole workspace (this runs at every keystroke)
+        if any(True for _ in self.console._files.list):
             self.keys.append("files")
         if Entity.has_issues():
             self.keys.append("issues")
@@ -135,9 +135,9 @@ class Show(Command):
                 self.keys.remove("issues")
         if len(self.console.modules) > 0:
             self.keys.append("modules")
-        if sum(1 for _ in self.config.options()) > 0:
+        if any(True for _ in self.config.options()):
             self.keys.append("options")
-        if len(projects(self)) > 0:
+        if any(True for _ in self.workspace.iterpubdir()):
             self.keys.append("projects")
         if len(self.console._sessions) > 0:
             self.keys.append("sessions")

@@ -73,9 +73,11 @@ class Shell(Command):
             call(cmd, shell=True)
         print_formatted_text("")
     
-    def validate(self, cmd):
+    def validate(self, cmd=None):
+        if cmd is None:
+            return
         _ = cmd.split()
-        if len(_) <= 1 and _[0] not in self.complete_values():
+        if len(_) == 0 or len(_) == 1 and _[0] not in self.complete_values():
             raise ValueError("bad shell command")
 
 
@@ -122,16 +124,16 @@ class State(DebugCommand):
     def run(self):
         for k, v in self.console.state.items():
             print_formatted_text(f"\n{k}:")
-            v = v or ""
-            if len(v) == 0:
+            # values may be scalars (e.g. int), not only collections
+            if v is None or hasattr(v, "__len__") and len(v) == 0:
                 continue
-            if isinstance(v, Iterable):
+            if isinstance(v, Iterable) and not isinstance(v, str):
                 for l in yaml.dump(v).split("\n"):
                     if len(l.strip()) == 0:
                         continue
                     print_formatted_text("  " + l)
             else:
-                print_formatted_text(v)
+                print_formatted_text(str(v))
         print_formatted_text("")
 
 
@@ -168,7 +170,17 @@ class Memory(DevCommand):
     
     def run(self, key, value=None):
         if value is not None:
-            obj = list(filter(lambda o: str(o) == value, get_objects()))[0]
+            obj = None
+            for o in get_objects():
+                # some objects cannot be represented (e.g. lazy import proxies raising when accessed)
+                try:
+                    if str(o) == value:
+                        obj = o
+                        break
+                except Exception:
+                    continue
+            if obj is None:
+                raise ValueError("bad object")
         if key == "graph":
             from objgraph import show_refs
             if value is None:
@@ -209,7 +221,7 @@ class Memory(DevCommand):
 
 
 class Reload(Command):
-    """ Inspect memory consumption """
+    """ Reload commands, modules or models """
     level  = "root"
     values = ["commands", "modules", "models"]
     

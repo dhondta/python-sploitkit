@@ -1,6 +1,6 @@
 # -*- coding: UTF-8 -*-
+import os
 import re
-import requests
 from ftplib import FTP, FTP_TLS
 from shutil import which
 from subprocess import call, PIPE
@@ -9,6 +9,24 @@ from tinyscript.helpers import Path
 
 __all__ = ["FilesManager"]
 
+_EXCLUDED = re.compile(r"(?:(?:data|key|store)\.db.*|history)")  # workspace files not to be listed
+
+
+def _walk_files(folder):
+    """ Yield the entries of the files from a folder, recursively, sorted and files first (like Path.walk), but with a
+         single os.scandir per folder (Path.walk lists each folder twice and stats every entry). """
+    try:
+        with os.scandir(folder) as it:
+            entries = sorted(it, key=lambda e: e.name)
+    except OSError:
+        return
+    for e in entries:
+        if e.is_file():
+            yield e
+    for e in entries:
+        if e.is_dir():
+            yield from _walk_files(e.path)
+
 
 class FilesManager(dict):
     """ Files dictionary for registering files, if necessary downloading them using multiple supported schemes. """
@@ -16,7 +34,8 @@ class FilesManager(dict):
 
     def _file(self, locator, *args, **kwargs):
         """ Simple local file copier. """
-        self[locator] = open(locator.split("://", 1)[1], 'rb')
+        with open(locator.split("://", 1)[1], 'rb') as f:
+            self[locator] = f.read()
     
     def _ftp(self, locator, *args, **kwargs):
         """ Simple FTP downloader. """
@@ -27,13 +46,14 @@ class FilesManager(dict):
             client.auth()
         usr, pswd = kwargs.pop("user", ""), kwargs.pop("passwd", "")
         if usr != "" and pswd != "":
-            client.login(usr, passwd)
+            client.login(usr, pswd)
         #client.retrbinary(kwargs.pop("cmd", None), kwargs.pop("callback", None))
         #FIXME
     _ftps = _ftp
     
     def _http(self, url, *args, **kwargs):
         """ Simple HTTP downloader. """
+        import requests  # lazy import, as it is heavy and only needed for downloads
         self[url] = requests.get(url, *args, **kwargs).content
     _https = _http
     
@@ -43,7 +63,7 @@ class FilesManager(dict):
         ted = self.console.config['TEXT_EDITOR']
         if which(ted) is None:
             raise ValueError(f"'{ted}' does not exist or is not installed")
-        p = Path(self.console.config['WORKSPACE']).joinpath(filename)
+        p = Path(self.console.config.option('WORKSPACE').value).joinpath(filename)
         if not p.exists():
             p.touch()
         call([ted, str(p)], stderr=PIPE)
@@ -54,18 +74,19 @@ class FilesManager(dict):
             return self[locator]
         scheme, path = locator.split("://")
         if scheme in ["http", "https"]:
+            import requests  # lazy import, as it is heavy and only needed for downloads
             r = requests.get(locator, *args, **kwargs)
             self[locator] = r.content
             if r.status_code == 403:
                 raise ValueError("Forbidden")
         elif scheme in ["ftp", "ftps"]:
-            client = [FTP, FTP_TLS][schem == "ftps"]()
+            client = [FTP, FTP_TLS][scheme == "ftps"]()
             client.connect(kwargs.pop("host", ""), kwargs.pop("port", 21))
             if scheme == "ftps":
                 client.auth()
             usr, pswd = kwargs.pop("user", ""), kwargs.pop("passwd", "")
             if usr != "" and pswd != "":
-                client.login(usr, passwd)
+                client.login(usr, pswd)
             client.retrbinary(kwargs.pop("cmd", None), kwargs.pop("callback", None))
             #FIXME
         elif scheme == "file":
@@ -99,10 +120,10 @@ class FilesManager(dict):
     def view(self, key):
         """ View a file using the configured text viewer. """
         from tinyscript.helpers import txt_terminal_render
-        try:
-            self.page_text(self[key])
-        except KeyError:
-            pass
+        if key in self.keys():
+            v = self[key]
+            self.page_text(v.decode(errors="replace") if isinstance(v, bytes) else str(v))
+            return
         p = Path(self.console.config['WORKSPACE'], expand=True).joinpath(key)
         if p.suffix == ".md":
             self.page_text(txt_terminal_render(p.text, format="md").strip())
@@ -114,9 +135,9 @@ class FilesManager(dict):
     def list(self):
         """ Get the list of files from the workspace. """
         p = Path(self.console.config['WORKSPACE']).expanduser()
-        for f in p.walk(filter_func=lambda p: p.is_file(), relative=True):
-            if all(not re.match(x, f.filename) for x in ["(data|key|store)\.db.*", "history"]):
-                yield f
+        for e in _walk_files(str(p)):
+            if not _EXCLUDED.match(e.name):
+                yield Path(e.path).relative_to(p)
     
     @property
     def tempdir(self):

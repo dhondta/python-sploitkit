@@ -114,11 +114,10 @@ class Select(ProjectRootCommand):
 # ---------------------------- PROJECT-LEVEL COMMANDS --------------------------
 class Show(Command):
     """ Show project-relevant options """
-    #FIXME
     level = "project"
     values = ["options"]
     
     def run(self, value):
-        #print_formatted_text(BorderlessTable(self.config, "Console options"))
-        print_formatted_text(ANSI(str(self.config)))
+        # the console instance's config also holds the options of its parent consoles (the class' one is empty)
+        print_formatted_text(ANSI(str(self.console.config)))
 

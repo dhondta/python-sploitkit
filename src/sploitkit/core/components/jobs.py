@@ -39,19 +39,21 @@ class JobsPool(object):
             yield j
     
     def background(self, cmd, **kwargs):
-        subpool = kwargs.pop('subpool')
+        subpool = kwargs.pop('subpool', None)
         self.__jobs.setdefault(subpool, [])
         self.__jobs[subpool].append(Job(cmd, parent=self, **kwargs))
     
     def call(self, cmd, **kwargs):
-        kwargs['stdout'] = kwargs['stderr'] = subprocess.PIPE
-        return subprocess.call(shlex.split(cmd), **kwargs)
+        # PIPE with call() can deadlock when the output fills the pipe buffer ; the output is discarded anyway
+        kwargs['stdout'] = kwargs['stderr'] = subprocess.DEVNULL
+        return subprocess.call(shlex.split(cmd) if isinstance(cmd, str) else cmd, **kwargs)
     
     def free(self, subpool=None):
-        for p in self.__jobs[subpool]:
-            if p.poll():
+        jobs = self.__jobs.get(subpool, [])
+        for p in jobs[:]:
+            if p.poll() is not None:  # finished, whatever its return code (0 included)
                 p.close(False)
-                self.__jobs[subpool].remove(p)
+                jobs.remove(p)
     
     def run(self, cmd, stdin=None, show=False, timeout=None, ansi_strip=True, **kwargs):
         kwargs['stderr'] = subprocess.PIPE
@@ -66,14 +68,9 @@ class JobsPool(object):
         try:
             out, err = tuple(map(lambda x: x.decode().strip(), p.communicate(**com_kw)))
         except (KeyboardInterrupt, subprocess.TimeoutExpired):
-            out = []
-            for line in iter(p.stdout.readline, ""):
-                out.append(line)
-            out = "\n".join(out)
-            err = []
-            for line in iter(p.stderr.readline, ""):
-                err.append(line)
-            err = "\n".join(err)
+            # stop the process, then collect what it output so far
+            p.kill()
+            out, err = tuple(map(lambda x: (x or b"").decode(errors="replace").strip(), p.communicate()))
         if out != "" and p._debug:
             getattr(self.logger, ["debug", "info"][show])(out)
         if err != "" and p._debug:
@@ -113,10 +110,11 @@ class JobsPool(object):
             p.close()
     
     def terminate(self, subpool=None):
-        for p in self.__jobs.get(subpool, []):
+        jobs = self.__jobs.get(subpool, [])
+        for p in jobs[:]:
             p.terminate()
             p.close()
-            self.__jobs[subpool].remove(p)
+            jobs.remove(p)
     
     @property
     def logger(self):

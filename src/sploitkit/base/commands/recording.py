@@ -44,7 +44,9 @@ class Record(RootProjectCommand):
         if key == "start":
             if rcfile is None:
                 raise ValueError("please enter a filename")
-            if Path(self.workspace).joinpath(rcfile).exists():
+            # the recorder appends ".rc" when missing, so check the file it will actually create
+            f = Path(self.workspace).joinpath(rcfile)
+            if (f if f.suffix == ".rc" else Path(f"{f}.rc")).exists():
                 raise ValueError("a file with the same name already exists")
         elif key in ["stop", "status"]:
             if rcfile is not None:
@@ -58,5 +60,5 @@ class Replay(RootProjectCommand):
 
     def run(self, rcfile):
         self.logger.debug(f"Replaying commands from file '{rcfile}'...")
-        self.console.replay(rcfile)
+        self.console.rcfile(str(Path(self.workspace).joinpath(rcfile)))
 

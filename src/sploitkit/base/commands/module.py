@@ -68,7 +68,7 @@ class Show(ModuleCommand):
         elif key == "issues":
             l = []
             for attr in ["console", "module"]:
-                for _, __, errors in getattr(self, attr).issues(self.cname):
+                for _, __, errors in getattr(self, attr).issues():
                     l.extend(list(errors.keys()))
             return l
     
@@ -83,7 +83,7 @@ class Show(ModuleCommand):
         elif key == "info":
             i = self.console.module.get_info(("fullpath|path", "description"), ("author", "email", "version"),
                                              ("comments",), ("options",), show_all=True)
-            if len(i.strip()) != "":
+            if len(i.strip()) > 0:
                 print_formatted_text(i)
         elif key == "issues":
             t = Entity.get_issues()
@@ -91,8 +91,9 @@ class Show(ModuleCommand):
                 print_formatted_text(t)
     
     def set_keys(self):
-        if self.module and self.module.has_issues(self.cname):
-            self.keys += ["issues"]
+        if self.module and self.module.has_issues():
+            if "issues" not in self.keys:
+                self.keys.append("issues")
         else:
             while "issues" in self.keys:
                 self.keys.remove("issues")

@@ -17,8 +17,9 @@ class SessionConsole(Console):
     }
     
     def __init__(self, parent, session_id):
+        session_id = int(session_id)
         session = parent._sessions[session_id]
-        self.logname = "session-%d" % session_id
+        self.logname = f"session-{session_id}"
         self.message[0] = ('class:prompt', session.name)
         super(SessionConsole, self).__init__(parent, fail=False)
         self.config.prefix = "Module"
@@ -40,7 +41,7 @@ class Session(Command):
     #requirements = {'internal': lambda s: len(s.console._sessions) > 0}
     
     def complete_values(self):
-        return list(range(len(self.console._sessions)))
+        return [str(i) for i, _ in self.console._sessions]
     
     def run(self, session_id):
         SessionConsole(self.console, session_id).start()
