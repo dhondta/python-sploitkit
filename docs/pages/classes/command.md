@@ -88,11 +88,11 @@ By default, the `Command` class has both `complete_keys` and `complete_values` m
 
     - `["key1", "key2", "key3"]` when entering "`do-something `" (or "`do-something `" and a part of the possible key, without a trailing whitespace) and pressing the tab key twice
     
-        ![](/img/command-key-completion.png "Key completion")
+        ![](../img/command-key-completion.png "Key completion")
     
     - `["4", "5", "6"]`when entering "`do-something key2 `" and pressing the tab key twice
     
-        ![](/img/command-value-completion.png "Value completion")
+        ![](../img/command-value-completion.png "Value completion")
     
 <br>
 
@@ -106,6 +106,6 @@ By default, the `Command` class has a `validate` method that relies on both `com
     
     According to the previous example, a validation error is raised as the given value is not part of the possible values for the given key :
     
-    ![](/img/command-validation.png "Validation error")
+    ![](../img/command-validation.png "Validation error")
     
 <br>

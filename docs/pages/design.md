@@ -6,15 +6,15 @@ To sum it up, Sploitkit aims to be highly customizable while keeping the same CL
 
 ## Main architecture
 
-This library is designed around a central class called [*entity*](classes/entity.html). An entity centralizes features such as class registry, which keeps track of relevant sub-entities like *consoles*, *commands* and *modules*. This means every entity class inherits from this main class and then defines additional features of its own.
+This library is designed around a central class called [*entity*](classes/entity.md). An entity centralizes features such as class registry, which keeps track of relevant sub-entities like *consoles*, *commands* and *modules*. This means every entity class inherits from this main class and then defines additional features of its own.
 
-Basically, [five different "main" entity classes](classes.html) are defined :
+Basically, [five different "main" entity classes](classes/index.md) are defined :
 
-- [`Console`](classes/console.html) : for defining CLI console levels
-- [`Command`](classes/command.html) : for defining console commands, accessible from console levels
-- [`Module`](classes/module.html) : for declaring modules with specific functionalities like in Metasploit
-- [`Model`](classes/datastore.html) : for describing data schemas to be recorded in the datastore
-- [`StoreExtension`](classes/datastore.html) : for defining mixins to be used with the datastore
+- [`Console`](classes/console.md) : for defining CLI console levels
+- [`Command`](classes/command.md) : for defining console commands, accessible from console levels
+- [`Module`](classes/module.md) : for declaring modules with specific functionalities like in Metasploit
+- [`Model`](classes/datastore.md) : for describing data schemas to be recorded in the datastore
+- [`StoreExtension`](classes/datastore.md) : for defining mixins to be used with the datastore
 
 At startup, Sploitkit loads every entity it finds in the user-defined 
 sources, as well as a pre-defined set of generic commands (like in 
@@ -35,7 +35,7 @@ good starting point for newcomers to Sploitkit.
 
 The package is structured as follows :
 
-- `base` : This contains [base entities](/base.html) to be included by default in any 
+- `base` : This contains [base entities](base/index.md) to be included by default in any 
 application. Note that if some base commands are not required, they can be disabled (see section *Classes*/`Command`).
 - `core` : This holds the core functionalities of Sploitkit with the class definitions for `Entity` and the main entity classes but also components for the main console.
 - `utils` : This contains utility modules that are not specifically part of the `base` and `core` subpackages.
