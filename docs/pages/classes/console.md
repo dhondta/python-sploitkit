@@ -8,7 +8,7 @@ Basically, a console holds the central logic of the CLI through multiple compone
 - *Global State* : It holds the key-values to be shared amongst the console levels and modules and their associated commands.
 - *Datastore* : It aims to persistently save data.
 - *Jobs Pool* : It manages jobs to be run from the console.
-- *Sessions Pool* : It manages the open sessions, obtained from the execution of *modules*.
+- *Sessions Pool* : It manages the open [sessions](sessions.md), obtained from the execution of *modules*.
 
 In order to make a custom console, two classes exist :
 

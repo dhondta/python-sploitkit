@@ -85,6 +85,11 @@ class Module(Entity, metaclass=MetaModule):
         return self.console.logger
     
     @property
+    def sessions(self):
+        """ Shortcut to bound console's sessions manager. """
+        return self.console.__class__._sessions
+    
+    @property
     def store(self):
         """ Shortcut to bound console's store instance. """
         return self.console.store

@@ -33,6 +33,8 @@ __all__ = [
     "BaseModel", "Command", "Console", "Model", "Module", "StoreExtension",
     # console-related classes
     "Config", "ConsoleExit", "ConsoleDuplicate", "FrameworkConsole", "Option", "ROption",
+    # sessions-related classes
+    "ProcessSession", "Session",
 ]
 
 EDITORS = ["atom", "emacs", "gedit", "mousepad", "nano", "notepad", "notepad++", "vi", "vim"]
@@ -208,6 +210,8 @@ class Console(Entity, metaclass=MetaConsole):
             self._storage.free()
             # terminate all running jobs
             self._jobs.terminate()
+            # close every open session (stopping their processes)
+            self._sessions.close()
     
     def _get_tokens(self, text, suffix=("", "\"", "'")):
         """ Recursive token split function also handling ' and " (that is, when 'text' is a partial input with a string

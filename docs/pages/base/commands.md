@@ -12,7 +12,7 @@ The base commands are grouped by file of `sploitkit/base/commands`. The group na
 `unset KEY` | all but session | unset an option that is not required
 `setg KEY VALUE` | all but session | set a global value for an option, which applies in every console and module where this option still has its default value
 `unsetg KEY` | all but session | remove a global value
-`show KEY [VALUE]` | root | show `files` (of the workspace, or the content of a file with the `TEXT_VIEWER`), `issues` (missing requirements), `modules` (optionally of one category), `options` (optionally a single one), `projects` or `sessions` ; only the keys with something to show are proposed
+`show KEY [VALUE]` | root | show `files` (of the workspace, or the content of a file with the `TEXT_VIEWER`), `issues` (missing requirements), `modules` (optionally of one category), `options` (optionally a single one), `projects` or `sessions` (optionally the details and data of one) ; only the keys with something to show are proposed
 
 ## `root`
 
@@ -51,8 +51,14 @@ The base commands are grouped by file of `sploitkit/base/commands`. The group na
 
 **Command** | **Levels** | **Description**
 --- | --- | ---
-`session ID` | all but session | resume an open session
-`background` | session | put the current session to the background
+`session ID` | all but session | open the console of a session
+`sessions close [ID]` | all but session | close a session, or all of them
+`sessions save [FILE]` | all but session | save the sessions to a JSON file of the workspace (default: `sessions.json`)
+`sessions load [FILE]` | all but session | load sessions from a JSON file of the workspace (default: `sessions.json`)
+`background` | session | leave the session console, keeping the session open
+`close` | session | close the current session and leave its console
+
+See [Sessions](../classes/sessions.md) for what saving and loading keep.
 
 ## `utils`
 

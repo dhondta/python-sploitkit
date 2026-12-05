@@ -19,6 +19,4 @@ A project is a folder of the workspace. `select PROJECT` creates it if needed (o
 
 ## `SessionConsole`
 
-!!! warning "Work in progress"
-
-    Sessions are meant to interact with the results of modules (e.g. a shell obtained by an exploit), through the sessions manager of the console. This part of Sploitkit is not finished yet.
+`session ID` opens the console of a [session](../classes/sessions.md), whose prompt is the session name. Its only commands are `background`, which leaves the console and keeps the session open, `close`, which closes the session, and the commands of the `general` level that apply to it (e.g. `help`). Any other input is passed to the session: a process session sends it to its process and displays the output.

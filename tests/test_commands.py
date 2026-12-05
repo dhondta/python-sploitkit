@@ -4,6 +4,7 @@
 
 """
 import shutil
+import sploitkit
 from unittest.mock import Mock
 
 from __utils__ import *
@@ -260,14 +261,72 @@ class TestRootCommands(TestCase):
 
 
 class TestSessionCommands(TestCase):
+    def tearDown(self):
+        CONSOLE._sessions.close()
+    
     def test_session(self):
         Session = command("Session")
         self.assertEqual(Session().complete_values(), [])
-        CONSOLE._sessions.new(object())
+        CONSOLE._sessions.new(sploitkit.Session("test"))
+        self.assertEqual(Session().complete_values(), ["0"])
+    
+    def test_sessions(self):
+        m = CONSOLE._sessions
+        self.assertFalse(CONSOLE.run("sessions close", True))  # no open session
+        self.assertFalse(CONSOLE.run("sessions save", True))   # no session to save
+        m.new(sploitkit.Session("data", "some data", {'key': "value"}))
+        m.process("sh", name="shell")
+        out = run("show sessions", "show sessions 0")
+        for text in ["data", "shell", "ProcessSession", "open", "some data"]:
+            self.assertIn(text, out[0][1])
+        self.assertIn("key", out[1][1])
+        self.assertIn("value", out[1][1])
+        self.assertFalse(CONSOLE.run("show sessions 5", True))
+        self.assertTrue(CONSOLE.run("sessions save test-sessions.json", True))
+        self.assertIn("test-sessions.json", command("Sessions")().complete_values("load"))
+        self.assertTrue(CONSOLE.run("sessions close 1", True))
+        self.assertEqual([i for i, _ in m], [0])
+        self.assertFalse(CONSOLE.run("sessions close 1", True))
+        self.assertTrue(CONSOLE.run("sessions close", True))
+        self.assertEqual(len(m), 0)
+        self.assertTrue(CONSOLE.run("sessions load test-sessions.json", True))
+        self.assertEqual([s.name for _, s in m], ["data", "shell"])
+        self.assertFalse(CONSOLE.run("sessions load does-not-exist.json", True))
+        CONSOLE.workspace.joinpath("test-sessions.json").remove()
+    
+    def test_session_console(self):
+        SessionConsole = Entity.get_subclass(Console, "SessionConsole")
+        m = CONSOLE._sessions
+        shell, data = m.process("sh", name="shell"), m.new(sploitkit.Session("data"))
+        sc = SessionConsole(CONSOLE, shell.id)
         try:
-            self.assertEqual(Session().complete_values(), ["0"])
+            self.assertEqual("".join(t for _, t in sc.prompt[0]), "shell> ")
+            self.assertIn("background", sc.commands)
+            self.assertIn("close", sc.commands)
+            self.assertNotIn("sessions", sc.commands)
+            # input that is not a command is sent to the session
+            with patch("builtins.print") as p:
+                self.assertTrue(sc.run("echo hello"))
+                p.assert_called_once_with("hello")
+            # including an input that cannot be parsed like a command line (it would be dropped otherwise), e.g. an
+            #  unclosed quote ending with a backslash
+            with patch.object(shell, "interact") as interact:
+                self.assertTrue(sc.run("echo \"a\\"))
+                interact.assert_called_once_with("echo \"a\\")
+            self.assertFalse(sc.run("background"))
+            self.assertTrue(shell.alive)
+            self.assertFalse(sc.run("close"))
+            self.assertFalse(shell.alive)
+            self.assertEqual([s for _, s in m], [data])
         finally:
-            del CONSOLE._sessions[0]
+            sc._close()
+        sc = SessionConsole(CONSOLE, data.id)
+        try:
+            self.assertEqual("".join(t for _, t in sc.prompt[0]), "data> ")
+            self.assertTrue(sc.run("ls"))         # not interactive, reported
+            self.assertFalse(sc.run("ls", True))
+        finally:
+            sc._close()
 
 
 class TestDebugCommands(TestCase):

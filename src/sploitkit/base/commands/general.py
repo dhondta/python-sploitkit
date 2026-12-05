@@ -119,10 +119,23 @@ class Show(Command):
             else:
                 print_formatted_text(value)
         elif key == "sessions":
-            data = [["ID", "Description"]]
-            for i, s in self.console._sessions:
-                data.append([str(i), getattr(s, "description", "<undefined>")])
-            print_formatted_text(BorderlessTable(data, "Open sessions"))
+            if value is None:
+                data = [["ID", "Name", "Type", "Status", "Module", "Description"]]
+                for i, s in self.console._sessions:
+                    data.append([str(i), s.name, s.__class__.__name__, s.status, s.module or "",
+                                 s.description or ""])
+                print_formatted_text(BorderlessTable(data, "Open sessions"))
+            else:
+                s = self.console._sessions[value]
+                data = [["Attribute", "Value"], ["Name", s.name], ["Type", s.__class__.__name__],
+                        ["Status", s.status], ["Module", s.module or ""], ["Description", s.description or ""],
+                        ["Created", s.created]]
+                if hasattr(s, "cmd"):
+                    data.append(["Command", " ".join(s.cmd)])
+                print_formatted_text(BorderlessTable(data, f"Session {value}"))
+                if len(s.data) > 0:
+                    data = [["Key", "Value"]] + [[str(k), str(v)] for k, v in s.data.items()]
+                    print_formatted_text(BorderlessTable(data, "Session data"))
     
     def set_keys(self):
         # any() stops at the first file instead of walking the whole workspace (this runs at every keystroke)
@@ -167,6 +180,9 @@ class Show(Command):
             elif key == "projects":
                 if value is not None and value not in self.complete_values(key):
                     raise ValueError("invalid project name")
+            elif key == "sessions":
+                if value not in self.complete_values(key):
+                    raise ValueError("invalid session ID")
 
 
 # ---------------------------- OPTIONS-RELATED COMMANDS ------------------------

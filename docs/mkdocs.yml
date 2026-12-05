@@ -17,6 +17,7 @@ nav:
     - Command: classes/command.md
     - Module: classes/module.md
     - Datastore: classes/datastore.md
+    - Sessions: classes/sessions.md
   - 'Base entities':
     - base/index.md
     - Consoles: base/consoles.md

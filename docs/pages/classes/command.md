@@ -124,6 +124,7 @@ Inside a command, the following attributes give access to the console and its co
 `self.files` | the files manager
 `self.logger` | the logger, with `success` and `failure` methods besides the usual levels
 `self.recorder` | the commands recorder
+`self.sessions` | the sessions manager (see [Sessions](sessions.md))
 `self.store` | the datastore of the current workspace (see [Datastore](datastore.md))
 `self.workspace` | the current workspace folder, as a `Path`
 `self.app_folder` | the application folder, as a `Path`

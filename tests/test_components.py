@@ -3,6 +3,8 @@
 """Console components' tests.
 
 """
+import os
+import time
 from prompt_toolkit.document import Document
 from prompt_toolkit.validation import ValidationError
 from sploitkit.core.components import *
@@ -10,7 +12,7 @@ from sploitkit.core.components.config import ProxyConfig, ROption
 from sploitkit.core.components.files import _walk_files
 from sploitkit.core.components.jobs import JobsPool
 from sploitkit.core.components.recorder import Recorder
-from sploitkit.core.components.sessions import SessionsManager
+from sploitkit.core.components.sessions import ProcessSession, Session, SessionsManager
 
 from __utils__ import *
 
@@ -291,20 +293,107 @@ class TestSessions(TestCase):
     def test_sessions_manager(self):
         m = SessionsManager()
         self.assertEqual(len(m), 0)
-        s1, s2, s3 = object(), object(), object()
+        s1, s2, s3 = Session("s1"), Session(), Session()
         for s in [s1, s2]:
             self.assertIs(m.new(s), s)
         self.assertEqual(list(m), [(0, s1), (1, s2)])
         self.assertIs(m["1"], s2)
-        del m[0]
+        self.assertEqual((s1.name, s2.name), ("s1", "session-1"))
+        del m[0]  # closes the session
+        self.assertIsNone(s1.id)
         self.assertEqual(list(m), [(1, s2)])
         self.assertEqual(len(m), 1)
+        self.assertRaises(KeyError, m.__getitem__, 0)
         m.new(s3)  # takes the first free slot
         self.assertEqual(list(m), [(0, s3), (1, s2)])
-        del m[1]
-        del m[0]
+        m.close()
         self.assertEqual(len(m), 0)
-        self.assertIsNotNone(m.shell(lambda *a, **kw: s1))
+        self.assertIsInstance(m.shell(Session, "custom"), Session)
+        m.close()
+        m.max = 1
+        m.new(Session())
+        self.assertRaises(ValueError, m.new, Session())
+        m.close()
+    
+    def test_session(self):
+        s = Session("test", "description", {'key': "value"}, Module.get_modules("my_first_module"))
+        self.assertEqual(s.module, "my_first_module")
+        self.assertTrue(s.alive)
+        self.assertEqual(s.status, "open")
+        self.assertFalse(s.interactive)
+        self.assertRaises(ValueError, s.interact, "ls")
+        s.data['other'] = 1
+        r = Session.from_dict(s.to_dict())
+        self.assertEqual((r.name, r.description, r.data, r.module, r.created),
+                         ("test", "description", {'key': "value", 'other': 1}, "my_first_module", s.created))
+    
+    def test_process_session(self):
+        m = SessionsManager()
+        s = m.process("sh", name="shell", data={'user': "test"})
+        try:
+            self.assertTrue(s.alive)
+            self.assertIsNotNone(s.pid)
+            self.assertEqual(s.execute("echo hello; echo $((1+2))"), "hello\n3\n")
+            self.assertRaises(ValueError, s.start)  # already running
+            with patch("builtins.print") as p:
+                s.interact("echo interact")
+                p.assert_called_once_with("interact")
+            s.send("exit 3")
+            s.read()
+            self.assertFalse(s.alive)
+            self.assertEqual(s.returncode, 3)
+            self.assertEqual(s.status, "closed")
+            self.assertRaises(ValueError, s.send, "echo ended")
+            s.start()  # restart
+            self.assertEqual(s.execute("echo again"), "again\n")
+        finally:
+            s.close()
+        self.assertFalse(s.alive)
+        self.assertEqual(len(m), 0)
+        self.assertRaises(ValueError, ProcessSession("sh").read)  # not started
+        # closing a session also stops the processes it started
+        s = m.process("sh")
+        pid = int(s.execute("sleep 60 & echo $!").strip())
+        s.close()
+        try:
+            for _ in range(50):
+                os.kill(pid, 0)  # raises when the process does not exist anymore
+                time.sleep(.1)
+            self.fail("the background process was not stopped")
+        except ProcessLookupError:
+            pass
+        self.assertRaises(OSError, m.process, "does-not-exist-command")
+        self.assertEqual(len(m), 0)
+    
+    def test_save_load(self):
+        m, path = SessionsManager(), CONSOLE.workspace.joinpath("test-sessions.json")
+        m.new(Session("data", data={'list': [1, 2], 'nested': {'a': None}}))
+        p = m.process("sh", name="shell", description="a shell")
+        self.assertEqual(m.save(path), 2)
+        m.close()
+        self.assertEqual(len(m), 0)
+        s1, s2 = m.load(path)
+        self.assertEqual((s1.__class__, s1.name, s1.data), (Session, "data", {'list': [1, 2], 'nested': {'a': None}}))
+        self.assertEqual((s2.__class__, s2.name, s2.description, s2.cmd), (ProcessSession, "shell", "a shell", ["sh"]))
+        self.assertFalse(s2.alive)  # a process is not restored
+        self.assertFalse(p.alive)
+        # a session of an unknown class is restored as a base session, ignoring the attributes it does not accept
+        path.write_text('[{"class": "Unknown", "name": "x", "cmd": ["sh"], "data": {"a": 1}}]')
+        u, = m.load(path)
+        self.assertEqual((u.__class__, u.name, u.data), (Session, "x", {'a': 1}))
+        u.close()
+        # a bad file is rejected without loading anything
+        n = len(m)
+        for content in ['{"name": "x"}', '[{"name": "x"}, 1]', '[{"name": "x"}, {"class": "ProcessSession"}]']:
+            path.write_text(content)
+            self.assertRaises(ValueError, m.load, path)
+            self.assertEqual(len(m), n)
+        m.save(path)
+        # data that cannot be serialized is reported
+        s1.data['bad'] = object()
+        self.assertRaises(ValueError, m.save, path)
+        m.close()
+        path.remove()
 
 
 class TestStore(TestCase):

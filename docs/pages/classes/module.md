@@ -60,6 +60,7 @@ Inside a module, the following attributes give access to the console and its com
 `self.config` | the options of the module, merged with those of the parent consoles
 `self.files` | the files manager (see [Console](console.md#components))
 `self.logger` | the logger, with `success` and `failure` methods besides the usual levels
+`self.sessions` | the sessions manager (see [Sessions](sessions.md))
 `self.store` | the datastore of the current workspace (see [Datastore](datastore.md))
 `self.workspace` | the current workspace folder, as a `Path`
 
