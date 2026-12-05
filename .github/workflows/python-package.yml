@@ -50,7 +50,9 @@ jobs:
         pip install .
     - name: Test ${{ env.package }} with pytest
       run: |
-        pytest --cov=$package --cov-report=xml
+        # measure by path: the base commands are loaded from their files (not imported as $package's modules), hence
+        #  --cov=$package would not count them
+        pytest --cov=src/$package --cov-report=xml
     - name: Upload coverage report
       if: matrix.python-version == env.cov_python_version
       uses: actions/upload-artifact@v7

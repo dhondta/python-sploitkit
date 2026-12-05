@@ -4,7 +4,10 @@
 
 """
 import os
+import subprocess
+import sys
 import time
+from unittest.mock import Mock
 from prompt_toolkit.document import Document
 from prompt_toolkit.validation import ValidationError
 from sploitkit.core.components import *
@@ -151,6 +154,13 @@ class TestConfig(TestCase):
         del p["A"]
         self.assertIsNone(c1["A"])
         self.assertIsNone(c2["A"])
+        # a key is only unset in the configs holding it, so that the value of the next configs is not hidden
+        del p["B"]
+        self.assertNotIn("B", c1.keys())
+        self.assertIsNone(c2["B"])
+        p["B"] = "6"
+        self.assertEqual(p["B"], "6")
+        self.assertRaises(KeyError, p.__delitem__, "DOES_NOT_EXIST")
         self.assertRaises(AttributeError, getattr, p, "does_not_exist")
 
     def test_reset_option(self):
@@ -448,3 +458,114 @@ class TestValidator(TestCase):
             self.assertIsNone(v.validate(Document(text)))
         for text in ["does-not-exist", "set DEBUG", "set DEBUG whatever", "set BAD value"]:
             self.assertRaises(ValidationError, v.validate, Document(text))
+
+
+class TestComponentsMore(TestCase):
+    """ Additional tests for the less common paths of the console components. """
+    def test_files_downloads(self):
+        files = CONSOLE._files
+        requests = Mock()
+        requests.get.return_value = Mock(content=b"downloaded", status_code=200)
+        with patch.dict(sys.modules, {'requests': requests}):
+            files.get("http://example.com/a")
+            self.assertEqual(files["http://example.com/a"], b"downloaded")
+            files._http("https://example.com/b")
+            self.assertEqual(files["https://example.com/b"], b"downloaded")
+            requests.get.return_value = Mock(content=b"", status_code=403)
+            self.assertRaises(ValueError, files.get, "https://example.com/c")
+            # an already downloaded resource is returned from memory, unless forced
+            self.assertEqual(files.get("http://example.com/a"), b"downloaded")
+            self.assertRaises(ValueError, files.get, "http://example.com/a", force=True)
+        with patch("sploitkit.core.components.files.FTP") as ftp, \
+             patch("sploitkit.core.components.files.FTP_TLS") as ftps:
+            files.get("ftp://example.com/file", host="example.com", user="user", passwd="pass")
+            ftp.return_value.login.assert_called_once_with("user", "pass")
+            files.get("ftps://example.com/file", host="example.com")
+            ftps.return_value.auth.assert_called_once()
+            files._ftp("ftps://example.com/file", host="example.com", user="user", passwd="pass")
+            self.assertEqual(ftps.return_value.login.call_count, 1)
+        for url in ["http://example.com/a", "https://example.com/b", "https://example.com/c"]:
+            files.pop(url, None)
+    
+    def test_files_missing_tools(self):
+        with patch("sploitkit.core.components.files.which", return_value=None):
+            self.assertRaises(ValueError, CONSOLE._files.edit, "file.txt")
+            self.assertRaises(ValueError, CONSOLE._files.page, "file.txt")
+    
+    def test_sessions_edge_cases(self):
+        m = SessionsManager()
+        s = m.new(Session())
+        self.assertEqual(repr(s), "<Session 0: session-0>")
+        s.name = "renamed"
+        self.assertEqual(s.name, "renamed")
+        self.assertRaises(KeyError, m.__getitem__, "not-an-id")
+        m.close()
+        # loading more sessions than allowed loads nothing
+        path = CONSOLE.workspace.joinpath("test-max.json")
+        path.write_text('[{"name": "a"}, {"name": "b"}]')
+        m.max = 1
+        self.assertRaises(ValueError, m.load, path)
+        self.assertEqual(len(m), 0)
+        path.remove()
+        m.max = None
+        # a custom process session that cannot start is not kept
+        BadShell = type("BadShell", (ProcessSession, ), {})
+        self.assertRaises(OSError, m.shell, BadShell, "does-not-exist-command")
+        self.assertEqual(len(m), 0)
+    
+    def test_process_session_edge_cases(self):
+        m = SessionsManager()
+        s = m.process("sh")
+        try:
+            # without process groups (e.g. on Windows), the process itself is terminated
+            with patch("os.killpg", side_effect=AttributeError):
+                with patch.object(s._process, "wait", side_effect=[subprocess.TimeoutExpired("sh", 1), 0]) as wait, \
+                     patch.object(s._process, "kill", wraps=s._process.kill) as kill:
+                    s.close()
+                    self.assertEqual(wait.call_count, 2)
+                    kill.assert_called_once()
+        finally:
+            if s.alive:
+                s._process.kill()
+        # a broken input pipe is reported as a stopped process
+        s = m.process("sh")
+        try:
+            with patch.object(s._process, "stdin") as stdin:
+                stdin.write.side_effect = BrokenPipeError
+                self.assertRaises(ValueError, s.send, "echo test")
+                stdin.close.side_effect = OSError
+                s.close()
+        finally:
+            if s.alive:
+                s._process.kill()
+    
+    def test_store_edge_cases(self):
+        pool = CONSOLE._storage
+        ext = pool._ext_class
+        pool._ext_class = None
+        try:
+            self.assertEqual(pool.extensions, [])
+        finally:
+            pool._ext_class = ext
+        # a database whose tables cannot be created is opened in read-only mode
+        from peewee import OperationalError, SqliteDatabase
+        p = CONSOLE.workspace.joinpath("test-readonly.db")
+        with patch.object(SqliteDatabase, "create_tables", side_effect=OperationalError):
+            db = pool.get(p)
+        self.assertEqual(db._mode, "ro")
+        pool.remove(db)
+        # free closes and removes every database, then the console opens its store again
+        pool.free()
+        CONSOLE.reset()
+        self.assertIsNotNone(CONSOLE.store.get_model("User"))
+        CONSOLE.store.set_user(username="test-free")
+    
+    def test_validator_messages(self):
+        v = CONSOLE._session.validator
+        # wrong number of arguments for a command
+        with self.assertRaises(ValidationError) as cm:
+            v.validate(Document("help a b"))
+        self.assertIn("Command syntax", cm.exception.message)
+        with self.assertRaises(ValidationError) as cm:
+            v.validate(Document("does-not-exist with arguments"))
+        self.assertEqual(cm.exception.message, "Bad command")

@@ -7,7 +7,7 @@ pythonpath = ["src"]
 
 [tool.coverage.run]
 cover_pylib = false
-source = ["sploitkit"]
+source = ["src/sploitkit"]
 omit = [
   "*/site-packages/*",
   "tests/*",

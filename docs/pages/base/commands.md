@@ -94,7 +94,7 @@ mysploit > reload modules
 ```
 
 - `reload modules`: from the root console, so reopen the console of a module with `use` to get its new version ;
-- `reload commands`: the commands are then rebound to the root console ;
+- `reload commands`: the commands, and the consoles defined with them (e.g. `ProjectConsole`), are reloaded, then the commands are rebound to the root console ;
 - `reload models`: models and store extensions are reloaded together, then the datastore is reopened, which creates the tables of the new models. A modified model does not alter its existing table: new fields need a migration or a new datastore.
 
 If a file cannot be loaded (e.g. a syntax error), the error is displayed and the entities of this type may be partially loaded: fix the file, then run `reload` again.

@@ -102,7 +102,7 @@ class Module(Entity, metaclass=MetaModule):
     @classmethod
     def get_count(cls, path=None, **attrs):
         """ Count the number of modules under the given path and matching attributes. """
-        return cls.modules.count(path, **attrs)
+        return cls.modules.count(path or "", **attrs)
     
     @classmethod
     def get_help(cls, category=None):

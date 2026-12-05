@@ -34,3 +34,20 @@ class TestModule(TestCase):
         t = str(Trigger(User, "test_trigger", "AFTER", "INSERT", "UPDATE", "SET updated=CURRENT_TIMESTAMP", False))
         self.assertIn("CREATE TRIGGER test_trigger", t)
         self.assertIn(f"WHERE {pk}=new.{pk}", t)
+
+
+class TestModelMore(TestCase):
+    def test_add_trigger(self):
+        from peewee import CharField, SqliteDatabase
+        db = SqliteDatabase(":memory:")
+        n = len(Model.triggers)
+        M = type("TestTriggerModel", (Model, ), {'name': CharField(), 'Meta': type("Meta", (), {'database': db})})
+        try:
+            M.add_trigger("test_model_updated", "AFTER", "UPDATE", "UPDATE", "SET updated=CURRENT_TIMESTAMP")
+            # the triggers are created with the table
+            M.create_table()
+            r = db.execute_sql("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall()
+            self.assertIn(("test_model_updated", ), r)
+        finally:
+            del Model.triggers[n:]
+            Entity.unregister_subclass(M)

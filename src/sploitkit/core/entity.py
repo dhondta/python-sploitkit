@@ -434,11 +434,9 @@ class Entity(object):
         """ List issues as a text. """
         # message formatting function
         def msg(scname, key, item):
-            # try to unpack item for handling the NOT operator
-            try:
-                item, not_ = item
-            except ValueError:
-                not_ = False
+            # unpack item for handling the NOT operator (only tuples ; e.g. state items are strings, and a string of two
+            #  characters would otherwise be unpacked too)
+            item, not_ = item if isinstance(item, tuple) and len(item) == 2 else (item, False)
             not_s = ["not ", ""][not_]
             subcls = Entity.get_subclass(None, scname)
             m = getattr(subcls, "requirements_messages", {}).get(key, {}).get(re.split(r"(\=|\?)", item, 1)[0])

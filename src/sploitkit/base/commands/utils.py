@@ -231,14 +231,19 @@ class Reload(Command):
     def run(self, value):
         import sploitkit.core.entity as _entity
         from sys import modules
-        entities = {"commands": [Command], "modules": [Module], "models": [BaseModel, Model, StoreExtension]}[value]
+        # command sources also define consoles (e.g. ProjectConsole), which must then be reloaded with the commands
+        entities = {"commands": [Command, Console], "modules": [Module],
+                    "models": [BaseModel, Model, StoreExtension]}[value]
+        # the running root console (and its base classes) must be kept
+        keep = type(self.console.root).__mro__
         # unregister the loaded entities first: an entity is identified by its source file and class name, so that the
         #  new version of a modified entity would otherwise be considered as already registered and then ignored ; this
         #  also drops the entities whose source was removed
         for e in entities:
             unregister = getattr(e, f"unregister_{e.__name__.lower()}", None) or e.unregister_subclass
             for c in e.subclasses[:]:
-                unregister(c)
+                if c not in keep:
+                    unregister(c)
         # forget the Python modules imported from the sources (e.g. a model file importing another one), so that they
         #  get executed again instead of providing their old classes
         base = Path(_entity.__file__).parent.parent.joinpath("base")

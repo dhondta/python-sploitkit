@@ -44,3 +44,20 @@ class TestMain(TestCase):
                 C = ns[name]
                 self.assertEqual(C.args, args)
                 C().run(*args)
+
+
+class TestMainInProcess(TestCase):
+    def test_main(self):
+        # run the tool in this process (the test above runs it in a subprocess, which coverage does not measure)
+        import sploitkit.__main__ as tool
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                with patch.object(sys, "argv", ["sploitkit", "inprocess-project", "-s"]):
+                    with patch("builtins.print") as p:
+                        tool.main()
+                self.assertTrue(os.path.isfile(os.path.join(tmp, "inprocess-project", "main.py")))
+                self.assertTrue(any("Fill in the README" in str(c) for c in p.call_args_list))
+            finally:
+                os.chdir(cwd)

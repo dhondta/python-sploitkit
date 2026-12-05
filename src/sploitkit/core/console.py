@@ -7,7 +7,7 @@ import sys
 from asciistuff import get_banner, get_quote
 from bdb import BdbQuit
 from datetime import datetime
-from inspect import getfile, isfunction
+from inspect import getfile
 from itertools import chain
 from prompt_toolkit import print_formatted_text as print_ft, PromptSession
 from prompt_toolkit.application.current import get_app_session
@@ -187,7 +187,8 @@ class Console(Entity, metaclass=MetaConsole):
     def _close(self):
         """ Gracefully close the console. """
         self.logger.debug(f"Exiting {self.__class__.__name__}[{id(self)}]")
-        if hasattr(self, "close") and isfunction(self.close):
+        # note: a close method defined on the console class is a bound method here (not a function)
+        if callable(getattr(self, "close", None)):
             self.close()
         # cleanup references for this console
         self.detach()

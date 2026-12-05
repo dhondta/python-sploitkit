@@ -60,7 +60,8 @@ class Config(dict):
             l = self.console.logger
         except AttributeError:
             l = null_logger
-        if isinstance(key, (list, tuple)) and len(key) == 2 and isinstance(key[0], str) and isinstance(key[1], bool):
+        if isinstance(key, (list, tuple)) and len(key) == 2 and isinstance(key[0], (str, Option)) and \
+           isinstance(key[1], bool):
             key, force = key
         else:
             force = False
@@ -420,9 +421,15 @@ class ProxyConfig(object):
         return self
     
     def __delitem__(self, key):
-        """ Del method removing the giving key in every bound config instance. """
+        """ Del method removing the giving key in every bound config instance that holds it (deleting it from another
+             config would create it there, with a null value hiding the one of the next configs). """
+        name, found = key.name if isinstance(key, Option) else key, False
         for c in self.configs:
-            del c[key]
+            if name in c._d:
+                del c[name]
+                found = True
+        if not found:
+            raise KeyError(key)
     
     def __getattribute__(self, name):
         """ Custom getattribute method for aggregating Config instances for some specific methods and attributes. """

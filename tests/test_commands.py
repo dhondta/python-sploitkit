@@ -5,6 +5,9 @@
 """
 import shutil
 import sploitkit
+import sploitkit.core.entity
+import sys
+from sploitkit import Config, Option
 from unittest.mock import Mock
 
 from __utils__ import *
@@ -294,6 +297,22 @@ class TestSessionCommands(TestCase):
         self.assertFalse(CONSOLE.run("sessions load does-not-exist.json", True))
         CONSOLE.workspace.joinpath("test-sessions.json").remove()
     
+    def test_session_command(self):
+        Sessions = command("Sessions")
+        self.assertEqual(Sessions().complete_values("save"), ["sessions.json"])
+        self.assertEqual(Sessions().complete_values("other"), [])
+        self.assertRaises(ValueError, Sessions().validate, "other")
+        # "session ID" starts the console of the session
+        s = CONSOLE._sessions.new(sploitkit.Session("test"))
+        SessionConsole = command("Session").run.__globals__['SessionConsole']
+        with patch.object(SessionConsole, "start") as start:
+            try:
+                self.assertTrue(CONSOLE.run(f"session {s.id}", True))
+                start.assert_called_once()
+            finally:
+                if hasattr(CONSOLE, "child"):
+                    CONSOLE.child._close()
+    
     def test_session_console(self):
         SessionConsole = Entity.get_subclass(Console, "SessionConsole")
         m = CONSOLE._sessions
@@ -315,6 +334,10 @@ class TestSessionCommands(TestCase):
                 interact.assert_called_once_with("echo \"a\\")
             self.assertFalse(sc.run("background"))
             self.assertTrue(shell.alive)
+            # when the process ends, the user is told to close the session
+            with self.assertLogs(CONSOLE.logger, "WARNING") as log:
+                self.assertTrue(sc.run("exit 0"))
+            self.assertIn("The process has ended", log.output[-1])
             self.assertFalse(sc.run("close"))
             self.assertFalse(shell.alive)
             self.assertEqual([s for _, s in m], [data])
@@ -411,3 +434,219 @@ class TestDebugCommands(TestCase):
         p = subprocess.run([sys.executable, str(script)], cwd=str(tmp), env=env, capture_output=True, text=True,
                            timeout=120)
         self.assertIn("RELOAD OK", p.stdout, p.stdout[-2000:] + p.stderr[-2000:])
+
+
+class TestMoreCommands(TestCase):
+    """ Additional tests for the less common paths of the base commands. """
+    def setUp(self):
+        # make sure that the classes defined in these tests get registered (load_entities may restrict this list)
+        p = patch.object(sploitkit.core.entity, "ENTITIES", ["BaseModel", "Command", "Console", "Model", "Module",
+                                                             "StoreExtension"])
+        p.start()
+        self.addCleanup(p.stop)
+    
+    def test_show_files(self):
+        Show = command("Show", "root")
+        CONSOLE.workspace.joinpath("test-show-files.txt").write_text("test")
+        viewer = CONSOLE.config['TEXT_VIEWER']
+        if viewer is not None:
+            with patch.object(CONSOLE._files, "view") as view:
+                self.assertTrue(CONSOLE.run("show files test-show-files.txt", True))
+                view.assert_called_once_with("test-show-files.txt")
+            self.assertRaises(ValueError, Show().validate, "files", "does-not-exist.txt")
+        # without a text viewer, files cannot be displayed
+        run("unset TEXT_VIEWER")
+        try:
+            self.assertEqual(Show().complete_values("files"), [])
+            self.assertRaises(ValueError, Show().validate, "files", "test-show-files.txt")
+        finally:
+            if viewer is not None:
+                run(f"set TEXT_VIEWER {viewer}")
+        # setting an option again after unsetting it works (unset must not create a null copy of the option in another
+        #  config of the console, hiding the new value)
+        self.assertEqual(CONSOLE.config['TEXT_VIEWER'], viewer)
+    
+    def test_show_issues(self):
+        Show = command("Show", "root")
+        C = type("TestShowIssuesCommand", (Command, ), {'requirements': {'system': ["does-not-exist"]},
+                                                         'run': lambda self: None})
+        try:
+            self.assertFalse(C.check())
+            Show().set_keys()
+            self.assertIn("issues", Show.keys)
+            self.assertIn("tools", Show().complete_values("issues"))
+            out = run("show issues")
+            self.assertIn("'does-not-exist' tool is not installed", out[0][1])
+            self.assertRaises(ValueError, Show().validate, "issues", "bad-category")
+        finally:
+            Command.unregister_command(C)
+        Show().set_keys()
+    
+    def test_show_modules_and_projects(self):
+        Show = command("Show", "root")
+        with patch.object(Module, "get_help", return_value=""):
+            with self.assertLogs(CONSOLE.logger, "WARNING") as log:
+                run("show modules")
+            self.assertIn("No module loaded", log.output[-1])
+        self.assertRaises(ValueError, Show().validate, "modules", "does-not-exist")
+        CONSOLE.workspace.joinpath("test-show-project").mkdir(parents=True, exist_ok=True)
+        self.assertIn("test-show-project", run("show projects test-show-project")[0][1])
+    
+    def test_setg_choices(self):
+        Setg = command("Setg")
+        CONSOLE.config[Option("TEST_CHOICES", "test option", False, choices=["a", "b"])] = "a"
+        try:
+            self.assertEqual(Setg().complete_values("TEST_CHOICES"), ["a", "b"])
+            self.assertIsNone(Setg().validate("TEST_CHOICES", "b"))
+            self.assertRaises(ValueError, Setg().validate, "TEST_CHOICES", "c")
+        finally:
+            # remove the option from the config of the console class that holds it
+            for cls in type(CONSOLE).__mro__:
+                config = cls.__dict__.get('config')
+                if isinstance(config, Config) and "TEST_CHOICES" in config._d:
+                    items = [(k, v) for k, v in dict.items(config) if k.name != "TEST_CHOICES"]
+                    dict.clear(config)
+                    dict.update(config, items)
+                    del config._d["TEST_CHOICES"]
+        self.assertNotIn("TEST_CHOICES", CONSOLE.config.keys())
+    
+    def test_module_show(self):
+        M = type("TestShowModule", (Module, ), {
+            'config': Config({Option("TEST_OPT", "test option", True): "value"}),
+            'path': "test", 'requirements': {'system': ["does-not-exist"]}, 'run': lambda self: None})
+        try:
+            M.check()
+            mc = Entity.get_subclass(Console, "ModuleConsole")(CONSOLE, M)
+            try:
+                Show = command("Show", "module")
+                Show().set_keys()
+                self.assertIn("issues", Show.keys)
+                self.assertIn("tools", Show().complete_values("issues"))
+                out = run("show options TEST_OPT", "show issues", console=mc)
+                self.assertIn("TEST_OPT", out[0][1])
+                self.assertIn("value", out[0][1])
+                self.assertIn("'does-not-exist' tool is not installed", out[1][1])
+                # the module cannot run while its requirements are not met
+                with patch.object(M, "run") as run_:
+                    self.assertTrue(mc.run("run"))
+                    run_.assert_not_called()
+            finally:
+                mc._close()
+        finally:
+            Module.unregister_module(M)
+        Show().set_keys()
+        self.assertNotIn("issues", Show.keys)
+    
+    def test_use(self):
+        # using another module starts its console
+        with patch.object(Console, "start") as start:
+            try:
+                self.assertTrue(CONSOLE.run("use my_first_module"))
+                start.assert_called_once()
+            finally:
+                CONSOLE.child._close()
+    
+    def test_record_status(self):
+        with self.assertLogs(CONSOLE.logger, "INFO") as log:
+            self.assertTrue(CONSOLE.commands["record"]._instance.run("status") is None)
+        self.assertIn("Recording is disabled", log.output[-1])
+    
+    def test_project_errors(self):
+        CONSOLE.config['ENCRYPT_PROJECT'] = "false"
+        ws = CONSOLE.workspace
+        try:
+            ws.joinpath("test-errors").mkdir(parents=True, exist_ok=True)
+            with patch("tinyscript.helpers.ProjectPath.archive", side_effect=OSError("disk full")):
+                with self.assertLogs(CONSOLE.logger, "ERROR") as log:
+                    CONSOLE.run("archive test-errors")
+                self.assertIn("disk full", "\n".join(log.output))
+            ws.joinpath("test-errors.zip").touch()
+            ws.joinpath("test-errors").remove()
+            for error, message in [(Exception("error -3 while decompressing"), "Bad password"),
+                                   (Exception("other"), "other")]:
+                with patch("tinyscript.helpers.ProjectPath.load", side_effect=error):
+                    with self.assertLogs(CONSOLE.logger, "ERROR") as log:
+                        CONSOLE.run("load test-errors")
+                    self.assertIn(message, "\n".join(log.output))
+        finally:
+            CONSOLE.config['ENCRYPT_PROJECT'] = "true"
+            for p in ["test-errors", "test-errors.zip"]:
+                if ws.joinpath(p).exists():
+                    ws.joinpath(p).remove()
+    
+    def test_select(self):
+        Select = command("Select")
+        ws, wsname = CONSOLE.workspace, str(CONSOLE.config['WORKSPACE'])
+        self.assertIsNone(Select().validate("anything"))
+        # get the classes used by the command (from the globals of its module, as it may have been reloaded)
+        ProjectConsole, Load = Select.run.__globals__['ProjectConsole'], Select.run.__globals__['Load']
+        try:
+            with patch.object(ProjectConsole, "start") as start:
+                # a new project is created, then its console is started
+                self.assertTrue(CONSOLE.run("select test-select", True))
+                start.assert_called_once()
+                CONSOLE.child._close()
+                self.assertTrue(ws.joinpath("test-select").is_dir())
+                # an archive with the same name can be loaded instead
+                ws.joinpath("test-select").remove()
+                ws.joinpath("test-select.zip").touch()
+                with patch.dict(Select.run.__globals__, {'confirm': Mock(return_value=True)}):
+                    with patch.object(Load, "run") as load:
+                        self.assertTrue(CONSOLE.run("select test-select", True))
+                        load.assert_called_once_with("test-select")
+            self.assertEqual(str(CONSOLE.config['WORKSPACE']), wsname)
+        finally:
+            if hasattr(CONSOLE, "child"):
+                CONSOLE.child._close()
+            for p in ["test-select", "test-select.zip"]:
+                if ws.joinpath(p).exists():
+                    ws.joinpath(p).remove()
+    
+    def test_memory(self):
+        utils = command("Shell").run.__globals__
+        Memory = utils["Memory"]
+        Memory.console = CONSOLE
+        objgraph, psutil = Mock(), Mock()
+        with patch.dict(sys.modules, {'objgraph': objgraph, 'psutil': psutil}):
+            with patch.dict(utils, {'print_formatted_text': Mock()}):
+                m = Memory()
+                m.run("graph")
+                objgraph.show_refs.assert_called_once()
+                m.run("graph", str(CONSOLE))
+                self.assertIs(objgraph.show_refs.call_args[0][0], CONSOLE)
+                m.run("growth")
+                objgraph.show_most_common_types.assert_called_once()
+                m.run("info")
+                psutil.Process.assert_called_once()
+                objgraph.get_leaking_objects.return_value = ["leaking"]
+                m.run("leaking")
+                self.assertRaises(ValueError, m.run, "refs", "no object has this representation")
+    
+    def test_reload(self):
+        # reload in this process, on the console of the tests ; the entities are then loaded again from their sources
+        Reload = command("Shell").run.__globals__["Reload"]
+        Reload.console = CONSOLE
+        n_commands, modules = len(CONSOLE.commands), Module.get_list()
+        for value in ["commands", "modules", "models"]:
+            with self.assertLogs(CONSOLE.logger, "INFO") as log:
+                Reload().run(value)
+            self.assertIn(f"{value.capitalize()} reloaded", log.output[-1])
+        self.assertEqual(len(CONSOLE.commands), n_commands)
+        self.assertEqual(Module.get_list(), modules)
+        # the store works with the reloaded models
+        CONSOLE.store.set_user(username="test-reload")
+        self.assertEqual(CONSOLE.store.get_user(username="test-reload").username, "test-reload")
+        # the consoles defined in the command sources are reloaded too, and work (e.g. a project console)
+        Select = command("Select")
+        ProjectConsole = Select.run.__globals__['ProjectConsole']
+        self.assertIs(Entity.get_subclass(Console, "ProjectConsole"), ProjectConsole)
+        self.assertIs(CONSOLE.root, CONSOLE)
+        try:
+            with patch.object(ProjectConsole, "start"):
+                self.assertTrue(CONSOLE.run("select test-reload", True))
+                self.assertIsInstance(CONSOLE.child, ProjectConsole)
+                self.assertEqual(CONSOLE.child.logname, "test-reload")
+        finally:
+            if hasattr(CONSOLE, "child"):
+                CONSOLE.child._close()
+            CONSOLE.workspace.joinpath("test-reload").remove()

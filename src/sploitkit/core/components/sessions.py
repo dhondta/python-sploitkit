@@ -147,6 +147,7 @@ class ProcessSession(Session):
     def read(self, timeout=.5):
         """ Read the output of the process, until it produces nothing during the given timeout (in seconds). """
         from queue import Empty
+        from subprocess import TimeoutExpired
         if self._process is None:
             raise ValueError("the process is not started")
         out = b""
@@ -157,6 +158,11 @@ class ProcessSession(Session):
                 break
             if chunk is None:  # end of the output (the process ended)
                 self._queue.put(None)
+                # give the process the time to exit, so that 'alive' is up to date
+                try:
+                    self._process.wait(timeout)
+                except TimeoutExpired:
+                    pass
                 break
             out += chunk
         return out.decode(errors="replace")

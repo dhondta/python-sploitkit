@@ -210,3 +210,153 @@ class TestRegistry(EntityTestCase):
         finally:
             Command.set_style("slugified")
         self.assertRaises(ValueError, Command.set_style, "bad")
+
+
+class TestEntityHelpers(EntityTestCase):
+    def test_instance_properties(self):
+        C = type("TestPropertiesCommand", (Command, ), {'run': lambda self: None})
+        try:
+            c = C()
+            self.assertEqual(c.cname, "TestPropertiesCommand")
+            self.assertTrue(c.enabled)
+            self.assertTrue(c.applicable)
+            self.assertIs(c.base_class, Entity)
+        finally:
+            Command.unregister_command(C)
+        self.assertRaises(NotImplementedError, Entity().run)
+    
+    def test_get_info(self):
+        M = type("TestInfoModule", (Module, ), {'__doc__': "Description\n\nAuthor: John Doe\nComments:\n- a\n- b",
+                                                 'path': "test", 'run': lambda self: None})
+        try:
+            set_metadata(M, parse_docstring)
+            i = M.get_info()
+            for text in ["Description", "John Doe"]:
+                self.assertIn(text, i)
+            # a list value is displayed on several lines, and unselected fields are added with show_all
+            i = M.get_info(("comments", ), show_all=True)
+            self.assertLess(i.index("a"), i.index("b"))
+            self.assertIn("John Doe", i)
+            self.assertEqual(M.get_info("does_not_exist").strip(), "")
+        finally:
+            Module.unregister_module(M)
+    
+    def test_issues_messages(self):
+        C = type("TestMessagesCommand", (Command, ), {'run': lambda self: None})
+        try:
+            for errors, message in [({'file': [("missing.txt", False)]}, "'missing.txt' not found"),
+                                    ({'packages': [("pkg", False)]}, "'pkg' system package is not installed"),
+                                    ({'python': [("pypkg", True)]}, "'pypkg' Python package is installed"),
+                                    ({'tools': [("tool", False)]}, "'tool' tool is not installed"),
+                                    ({'state': ["KEY"]}, "'KEY' state key is not defined"),
+                                    # a state key of two characters must not be unpacked like an (item, not) pair
+                                    ({'state': ["IP"]}, "'IP' state key is not defined"),
+                                    ({'state': ["KEY=value"]}, "'KEY' state key does not match the expected value "
+                                                               "'value'"),
+                                    ({'state': ["KEY?value"]}, "'KEY' state key is expected to have value 'value' at "
+                                                               "least once")]:
+                C._errors, C._enabled = errors, False
+                self.assertIn(message, Entity.get_issues())
+            # custom messages can be defined per requirement
+            C.requirements_messages = {'tools': {'tool': "please install {}"}}
+            C._errors = {'tools': [("tool", False)]}
+            self.assertIn("please install tool", Entity.get_issues())
+            # config errors alone are not reported
+            C._errors = {'config': [("DEBUG", True, False)]}
+            self.assertNotIn("TestMessagesCommand", Entity.get_issues())
+        finally:
+            Command.unregister_command(C)
+    
+    def test_applicability_attributes(self):
+        # entities other than commands match attribute paths against the expected value
+        M = type("TestApplicableModule", (Module, ), {'run': lambda self: None, 'path': "test",
+                                                        'applies_to': [("console", "level", "root")],
+                                                        'console': CONSOLE})
+        try:
+            self.assertTrue(M.check())
+            M.applies_to = [("console", "level", "module")]
+            self.assertFalse(M.check())
+        finally:
+            Module.unregister_module(M)
+    
+    def test_string_requirements(self):
+        # a function or a single string is accepted as a requirement value
+        C = type("TestStringCommand", (Command, ), {'run': lambda self: None, 'console': CONSOLE,
+                                                     'requirements': {'system': "ls", 'python': lambda c: ["os"]}})
+        try:
+            self.assertTrue(C.check())
+        finally:
+            Command.unregister_command(C)
+        for bad in [{'file': 42}, {'python': 42}]:
+            C = type("TestBadCommand", (Command, ), {'run': lambda self: None, 'requirements': bad})
+            try:
+                self.assertRaises(ValueError, C.check)
+            finally:
+                Command.unregister_command(C)
+    
+    def test_unregister_subclass(self):
+        # unregistering a class that is not registered does nothing
+        self.assertIsNone(Command.unregister_subclass(type("NotRegistered", (), {})))
+        self.assertIsNone(Entity.unregister_subclasses())
+
+
+class TestCommandDefaults(EntityTestCase):
+    def make(self, run, **attrs):
+        attrs.update(run=run, console=CONSOLE)
+        C = type("TestDefaultsCommand", (Command, ), attrs)
+        self.addCleanup(Command.unregister_command, C)
+        return C()
+    
+    def test_shortcuts(self):
+        c = self.make(lambda self: None)
+        self.assertEqual(c.app_folder, CONSOLE.app_folder)
+        self.assertIs(c.files, CONSOLE._files)
+        self.assertIs(c.sessions, CONSOLE._sessions)
+    
+    def test_default_completion_and_validation(self):
+        # no argument
+        c = self.make(lambda self: None)
+        self.assertEqual(c.complete_values(), [])
+        self.assertIsNone(c.validate())
+        self.assertRaises(TypeError, c.validate, "unexpected")
+        # one argument
+        c = self.make(lambda self, value: None, values=["a", "b"])
+        self.assertEqual(c.complete_values(), ["a", "b"])
+        self.assertRaises(TypeError, c.complete_values, "key")
+        self.assertIsNone(c.validate("a"))
+        self.assertRaises(ValueError, c.validate, "c")
+        # a key and a value
+        c = self.make(lambda self, key, value=None: None, values={'k1': ["1", "2"], 'k2': ["3"]})
+        self.assertEqual(c.complete_keys(), ["k1", "k2"])
+        self.assertEqual(c.complete_values("k1"), ["1", "2"])
+        self.assertIsNone(c.validate("k1", "2"))
+        self.assertRaises(ValueError, c.validate, "k3", "1")
+        self.assertRaises(ValueError, c.validate, "k1", "3")
+        self.assertRaises(TypeError, c.validate)
+    
+    def test_custom_level(self):
+        # a level emptied by unregistering its last command is removed
+        C = type("TestLevelCommand", (Command, ), {'level': "test-level", 'run': lambda self: None})
+        self.assertIn("test-level", Command.commands)
+        Command.unregister_commands("test-level/test-level-command")
+        self.assertNotIn("test-level", Command.commands)
+        # unregistering a command twice does nothing
+        self.assertIsNone(Command.unregister_command(C))
+
+
+class TestModuleHelpers(EntityTestCase):
+    def test_counts_and_summary(self):
+        self.assertEqual(Module.get_count(), len([m for m in Module.subclasses if m.path is not None]))
+        M1 = type("TestDisabledModule", (Module, ), {'path': "test-category", 'run': lambda self: None,
+                                                      'requirements': {'system': ["does-not-exist"]}})
+        M2 = type("TestUncategorizedModule", (Module, ), {'path': ".", 'run': lambda self: None,
+                                                           'requirements': {'system': ["does-not-exist"]}})
+        try:
+            M1.check(), M2.check()
+            s = Module.get_summary()
+            self.assertIn("1 test-category (1 disabled)", s)
+            self.assertIn("disabled)", s.split("uncategorized")[-1])
+        finally:
+            Module.unregister_modules(M1, M2)
+        with patch.object(Module, "modules", type(Module.modules)()):
+            self.assertEqual(Module.get_summary(), "")

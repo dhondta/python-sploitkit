@@ -22,7 +22,7 @@ $ git clone https://github.com/dhondta/python-sploitkit
 $ cd python-sploitkit
 $ pip install -e .
 $ pip install pytest pytest-cov
-$ pytest --cov=sploitkit
+$ pytest --cov=src/sploitkit
 ```
 
 The tests run the console of `tests/testsploit` with `.rc` files, in a temporary home folder so that your own `~/.mysploit` and `~/Notes` are left untouched.
