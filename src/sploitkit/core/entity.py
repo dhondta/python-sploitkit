@@ -596,6 +596,9 @@ class MetaEntityBase(type):
                 return subcls
             # trigger class registration
             for b in bases:
+                # skip non-entity bases (e.g. Store, combined with store extensions into ExtendedStore)
+                if not issubclass(b, Entity):
+                    continue
                 if not hasattr(subcls, "registered") or not subcls.registered:
                     b.register_subclass(subcls)
                     try:  # OPTIONAL: execute entity's own register method

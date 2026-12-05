@@ -1,7 +1,7 @@
 # -*- coding: UTF-8 -*-
 import re
-from inspect import getfullargspec
-from tinyscript.helpers import failsafe, BorderlessTable, Path, PythonPath
+from inspect import getfile, getfullargspec
+from tinyscript.helpers import failsafe, BorderlessTable, Path
 
 from .components.config import Config
 from .components.logger import get_logger
@@ -141,6 +141,11 @@ class Command(Entity, metaclass=MetaCommand):
         return self.console.__class__._recorder
     
     @property
+    def store(self):
+        """ Shortcut to bound console's store instance. """
+        return self.console.store
+    
+    @property
     def workspace(self):
         """ Shortcut to the current workspace. """
         return self.console.workspace
@@ -253,8 +258,14 @@ class Command(Entity, metaclass=MetaCommand):
                 if f not in cls._functionalities:
                     raise ValueError(f"Unknown functionality {f}")
                 p = Path(__file__).parent.joinpath("../base/commands/" + f + ".py").resolve()
-                for c in PythonPath(str(p)).get_classes(Command):
-                    Command.unregister_command(c)
+                # match the registered commands by their source file (reloading the file would create new classes,
+                #  distinct from the registered ones)
+                for c in Command.subclasses[:]:
+                    try:
+                        if Path(getfile(c)).resolve() == p:
+                            Command.unregister_command(c)
+                    except (AttributeError, KeyError, OSError, TypeError):
+                        continue
             else:
                 try:
                     c = Command.commands[l][n]

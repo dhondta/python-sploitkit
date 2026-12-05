@@ -32,7 +32,7 @@ __all__ = [
     # subclassable main entities
     "BaseModel", "Command", "Console", "Model", "Module", "StoreExtension",
     # console-related classes
-    "Config", "ConsoleExit", "ConsoleDuplicate", "FrameworkConsole", "Option",
+    "Config", "ConsoleExit", "ConsoleDuplicate", "FrameworkConsole", "Option", "ROption",
 ]
 
 EDITORS = ["atom", "emacs", "gedit", "mousepad", "nano", "notepad", "notepad++", "vi", "vim"]

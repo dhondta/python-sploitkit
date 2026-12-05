@@ -34,6 +34,8 @@ class TestConsole(TestCase):
         self.assertIn(('class:appname', CONSOLE.appname), message)
         self.assertIsInstance(style, dict)
         self.assertRaises(Exception, Console)  # only one parent console can be used
+        # commands have the same shortcuts as modules
+        self.assertIs(CONSOLE.commands["help"]._instance.store, CONSOLE.store)
 
     def test_get_tokens(self):
         t = CONSOLE._get_tokens

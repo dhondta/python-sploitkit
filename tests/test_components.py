@@ -47,6 +47,10 @@ class TestCompleter(TestCase):
 
 
 class TestConfig(TestCase):
+    def test_exports(self):
+        import sploitkit
+        self.assertIs(sploitkit.ROption, ROption)
+    
     def test_option(self):
         o = Option("TEST", "test option", True)
         self.assertEqual(str(o), "<TEST[Y]>")
@@ -325,6 +329,19 @@ class TestStore(TestCase):
         self.assertIsNone(s.snapshot(False))
         self.assertEqual(s._last_snapshot, 0)
         self.assertIsNone(s.snapshot(False))
+
+    def test_store_extension(self):
+        pool = CONSOLE._storage
+        E = type("TestStorage", (StoreExtension, ), {'test_path': lambda self: self.path})
+        try:
+            self.assertIn(E, pool.extensions)
+            # the store class combines Store (not an entity) with the extensions
+            db = pool.get(CONSOLE.workspace.joinpath("test-extension.db"))
+            self.assertEqual(db.test_path(), db.path)
+            self.assertNotIn(type(db), StoreExtension.subclasses)
+            pool.remove(db)
+        finally:
+            StoreExtension.unregister_subclass(E)
 
     def test_pool(self):
         pool = CONSOLE._storage

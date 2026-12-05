@@ -188,6 +188,18 @@ class TestRegistry(EntityTestCase):
         self.assertRaises(ValueError, Command.unregister_commands, "does_not_exist")
         self.assertIsNone(Command.unregister_commands("root/does-not-exist"))
     
+    def test_unregister_command_group(self):
+        saved, subclasses = {l: dict(c) for l, c in Command.commands.items()}, Command.subclasses[:]
+        try:
+            Command.unregister_commands("recording")
+            self.assertNotIn("replay", Command.commands.get("root", {}))
+            self.assertNotIn("record", Command.commands.get("general", {}))
+            self.assertIn("help", Command.commands["root"])
+        finally:
+            Command.commands.clear()
+            Command.commands.update(saved)
+            Command.subclasses[:] = subclasses
+
     def test_command_style(self):
         C = Command.subclasses[0]
         try:
