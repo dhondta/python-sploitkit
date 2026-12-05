@@ -308,6 +308,12 @@ The `record` and `replay` commands record what you type in such a file, and play
 
 -----
 
+## Reloading after a change
+
+While developing, start the console in development mode, with `python main.py --dev`. Then, after modifying a command, a module or a model, `reload commands`, `reload modules` or `reload models` applies the change without restarting the console (see [Reloading entities](base/commands.md#reloading-entities)).
+
+-----
+
 ## Going further
 
 - [Design](design.md) explains how the pieces fit together.

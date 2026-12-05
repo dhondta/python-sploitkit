@@ -3,6 +3,7 @@
 """Base commands' tests.
 
 """
+import shutil
 from unittest.mock import Mock
 
 from __utils__ import *
@@ -310,3 +311,44 @@ class TestDebugCommands(TestCase):
         self.assertIsNone(m.run("objects"))
         self.assertIsNone(m.run("refs", str(CONSOLE)))
         self.assertEqual(Reload.values, ["commands", "modules", "models"])
+    
+    def test_reload(self):
+        # reloading changes the registries of the console, hence run it in a separate process on a copy of the project
+        import os, subprocess, sys
+        src = str(Path(__file__).dirname.parent.joinpath("src"))
+        tmp = Path(HOME).joinpath("reload-test")
+        shutil.copytree(str(Path(__file__).dirname.joinpath("testsploit")), str(tmp),
+                        ignore=shutil.ignore_patterns("__pycache__", "workspace"))
+        tmp.joinpath("models").mkdir(exist_ok=True)
+        script = tmp.joinpath("reload_test.py")
+        script.write_text("\n".join([
+            "from sploitkit import *",
+            "from main import MySploitConsole",
+            "c = MySploitConsole('MySploit', dev=True)",
+            "def edit(path, old, new):",
+            "    with open(path) as f: s = f.read()",
+            "    with open(path, 'w') as f: f.write(s.replace(old, new))",
+            # a modified module gets its new version, a removed one disappears and a new one appears
+            "edit('modules/modules.py', 'class MySecondModule', 'class MyRenamedModule')",
+            "edit('modules/modules.py', 'Description here', 'Edited description', )",
+            "assert c.run('reload modules', True)",
+            "assert Module.get_list() == ['my_first_module', 'my_renamed_module'], Module.get_list()",
+            "assert Module.get_modules('my_first_module').description == 'Edited description'",
+            # a new command gets bound to the console
+            "with open('commands/new.py', 'w') as f:",
+            "    f.write('from sploitkit import *\\nclass NewCommand(Command):\\n    def run(self):\\n        pass\\n')",
+            "assert c.run('reload commands', True)",
+            "assert 'new-command' in c.commands and 'reload' in c.commands",
+            # a new model and a new store extension are usable with the store
+            "with open('models/new.py', 'w') as f:",
+            "    f.write('from sploitkit import *\\nclass Thing(Model):\\n    name = CharField()\\n'",
+            "            'class Things(StoreExtension):\\n    def count_things(self):\\n        return Thing.select().count()\\n')",
+            "assert c.run('reload models', True)",
+            "c.store.set_thing(name='test')",
+            "assert c.store.count_things() == 1",
+            "print('RELOAD OK')",
+        ]))
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH")])))
+        p = subprocess.run([sys.executable, str(script)], cwd=str(tmp), env=env, capture_output=True, text=True,
+                           timeout=120)
+        self.assertIn("RELOAD OK", p.stdout, p.stdout[-2000:] + p.stderr[-2000:])

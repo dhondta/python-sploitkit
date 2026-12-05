@@ -73,6 +73,22 @@ The following commands are meant for debugging and development.
 `collect` | all but session | development mode, `DEBUG` set to `true` | run the garbage collector
 `dict` | all but session | development mode, `DEBUG` set to `true` | display the attributes of the console
 `memory KEY` | all but session | development mode, `DEBUG` set to `true`, `objgraph`, `psutil`, `xdot` | inspect the memory consumption
-`reload commands\|modules\|models` | root | development mode | reload the entities from their source files
+`reload commands\|modules\|models` | root | development mode | reload the commands, the modules or the models (with the store extensions) from their source files, see hereafter
 
 The development mode is enabled with the `dev=True` setting of the root console, i.e. the `--dev` option of the generated `main.py`.
+
+## Reloading entities
+
+In development mode, `reload` applies the changes made to the source files of a project without restarting the console: modified entities get their new version, new ones are added and those whose source was removed disappear. It reloads the base entities as well.
+
+```console
+$ python main.py --dev
+mysploit > reload modules
+[+] Modules reloaded
+```
+
+- `reload modules`: from the root console, so reopen the console of a module with `use` to get its new version ;
+- `reload commands`: the commands are then rebound to the root console ;
+- `reload models`: models and store extensions are reloaded together, then the datastore is reopened, which creates the tables of the new models. A modified model does not alter its existing table: new fields need a migration or a new datastore.
+
+If a file cannot be loaded (e.g. a syntax error), the error is displayed and the entities of this type may be partially loaded: fix the file, then run `reload` again.

@@ -229,6 +229,37 @@ class Reload(Command):
         return getattr(Console, "_dev_mode", False)
     
     def run(self, value):
-        load_entities([globals()[value[:-1].capitalize()]],
-                      *([self.console._root] + self.console._sources("entities")), **self.console._load_kwargs)
+        import sploitkit.core.entity as _entity
+        from sys import modules
+        entities = {"commands": [Command], "modules": [Module], "models": [BaseModel, Model, StoreExtension]}[value]
+        # unregister the loaded entities first: an entity is identified by its source file and class name, so that the
+        #  new version of a modified entity would otherwise be considered as already registered and then ignored ; this
+        #  also drops the entities whose source was removed
+        for e in entities:
+            unregister = getattr(e, f"unregister_{e.__name__.lower()}", None) or e.unregister_subclass
+            for c in e.subclasses[:]:
+                unregister(c)
+        # forget the Python modules imported from the sources (e.g. a model file importing another one), so that they
+        #  get executed again instead of providing their old classes
+        base = Path(_entity.__file__).parent.parent.joinpath("base")
+        folders = [base.joinpath(f"{e.__name__.lower()}s").resolve() for e in entities] + \
+                  [Path(s).resolve() for s in self.console._sources("entities")]
+        for name, m in list(modules.items()):
+            f = getattr(m, "__file__", None)
+            if name != "__main__" and f is not None and any(d in Path(f).resolve().parents for d in folders):
+                del modules[name]
+        # load_entities sets the list of entity types to be registered, hence restore it afterwards
+        registered = _entity.ENTITIES[:]
+        try:
+            load_entities(entities, *([self.console._root] + self.console._sources("entities")),
+                          **self.console._load_kwargs)
+        finally:
+            _entity.ENTITIES = registered
+        if value == "models":
+            # reopen the stores, so that the new models get bound (and their tables created) and the new extensions used
+            Console._storage.models = Model.subclasses + BaseModel.subclasses
+            Console._storage.free()
+        # rebind the commands (and the store) to the current console
+        self.console.reset()
+        self.logger.success(f"{value.capitalize()} reloaded")
 
