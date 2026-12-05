@@ -36,7 +36,7 @@ good starting point for newcomers to Sploitkit.
 The package is structured as follows :
 
 - `base` : This contains [base entities](base/index.md) to be included by default in any 
-application. Note that if some base commands are not required, they can be disabled (see section *Classes*/`Command`).
+application. Note that if some base entities are not required, they can be left out (see [Base entities](base/index.md#leaving-base-entities-out)).
 - `core` : This holds the core functionalities of Sploitkit with the class definitions for `Entity` and the main entity classes but also components for the main console.
 - `utils` : This contains utility modules that are not specifically part of the `base` and `core` subpackages.
 

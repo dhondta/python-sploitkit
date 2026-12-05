@@ -38,12 +38,13 @@ Here is the list of tunable class attributes :
 --- | :---: | :---: | ---
 `aliases` | `list`(`str`) | `[]` | the list of aliases for the command
 `alias_only` | `bool` | `False` | whether only the aliases defined in the related list should be considered or also the converted command class name
-`applies_to` | `list`(`str`) | `[]` | a list of *modules* this command applies to
+`applies_to` | `list`(`str`) | `[]` | a list of *module* fullpaths this command applies to (for a command of the `module` level)
 `except_levels` | `list`(`str`) | `[]` | a list of non-applicable levels
 `keys` | `list`(`str`) or `dict` | `[]` | a list of possible keys or a dictionary of keys and associated values (this implies the second format with key-value)
-`level` | `str` | "`general`" | command's level ; "`general`" means that it applies to all console levels
+`level` | `str` or `list`(`str`) | "`general`" | command's level(s), e.g. "`root`", "`project`", "`module`" or a custom console level ; "`general`" means that it applies to all console levels
 `single_arg` | `bool` | `False` | handle everything after the command as a single argument
-`values` | `list`(`str`) | 
+`values` | `list`(`str`) or `dict` | `[]` | a list of possible values or, for a key-value command, a dictionary of keys and their possible values (used by the default completion and validation)
+`requirements` | `dict` | `{}` | what the command needs to be enabled (see [requirements](entity.md#requirements-and-applicability))
 
 
 ??? example "**Example**: Making a command in Powershell style with an alias and applicable to the *module* level"
@@ -109,3 +110,28 @@ By default, the `Command` class has a `validate` method that relies on both `com
     ![](../img/command-validation.png "Validation error")
     
 <br>
+
+## Shortcuts
+
+Inside a command, the following attributes give access to the console and its components:
+
+**Attribute** | **Description**
+--- | ---
+`self.console` | the console the command is run from
+`self.config` | the options of the current module if any, otherwise those of the console
+`self.module` | the module of the current console, if any (in a module console)
+`self.modules` | the registered modules
+`self.files` | the files manager
+`self.logger` | the logger, with `success` and `failure` methods besides the usual levels
+`self.recorder` | the commands recorder
+`self.store` | the datastore of the current workspace (see [Datastore](datastore.md))
+`self.workspace` | the current workspace folder, as a `Path`
+`self.app_folder` | the application folder, as a `Path`
+
+## Errors
+
+When `run` raises a `ValueError`, the console logs its message as a failure (with the traceback if `DEBUG` is `true`). Any other exception is logged with its traceback. In both cases, the console keeps running.
+
+## Disabling base commands
+
+The commands provided with Sploitkit can be left out, as a group or one by one, with the `exclude` setting of the root console. See [leaving base entities out](../base/index.md#leaving-base-entities-out).

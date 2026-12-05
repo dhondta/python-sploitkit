@@ -11,23 +11,45 @@ Requirements can be defined in order to dynamically enable/disable entities. The
 **Key** | **Description**
 --- | ---
 `config` | Dictionary of `Config`/`Option` values to be set (see hereafter).
-`file` | List of files that must exist in the current workspace.
+`file` | List of files that must exist, relative to the folder of the file defining the entity.
+`internal` | Function taking the entity class and returning whether the entity is enabled, e.g. `lambda cls: len(cls.console._sessions) > 0`.
 `python` | List of Python packages required to be installed in the environment.
 `state` | State variables to be set in the *Global State* (see section *Console*) ; can be defined in three ways : <br><ol><li>List of existing keys, e.g. `['VAR1', 'VAR2']`.</li><li>Dictionary of state variables (exact match), e.g. `{'VAR1': {'key1':'myval1', 'key2':'myval2'}}`.</li><li>Dictionary of state values, regardless of the key, e.g. `{'VAR1': {None:'myval1'}}`.</li></ol>
 `system` | List of system tools and/or packages to be installed ; can be defined in two ways : <br><ol><li>`[tool]`, e.g. `ifconfig` ; if the system command is missing, it will only tell that this tool is not present.</li><li>`[package]/[tool]`, e.g. `net-tools/ifconfig` ; this allows to be more precise regarding what is missing.</li></ol>
 
-In parallel with the requirements, the applicability is checked, that is, if the entity has a reference with a value that exactly matches the expected one.
+For the `config`, `file`, `python` and `system` requirements, an item prefixed with `!` must *not* be met, e.g. `{'python': ["!scapy"]}` requires that `scapy` is not installed. An entity can also define a `check_requirements` method, taking the entity class and returning a boolean, or a boolean and a dictionary of error messages.
 
-??? example "**Example**: Setting a *command* as applicable only for *modules* named '`do_something`'"
+When its requirements are not met, the entity is disabled and `show issues` tells what is missing.
 
-    Let us consider defining a *command* that only applies to any *module* whose name is "`do_something`". Then defining the `applies_to` attribute like hereafter allows to limit the scope of the *command* to only *modules* named so.
+In parallel with the requirements, the applicability is checked, that is, whether the entity applies to the current context. It is defined with the `applies_to` class attribute:
+
+- for a *command*, it is a list of *module* fullpaths: the command is only available in the console of these modules ;
+- for the other entities, it is a list of tuples made of attribute names followed by the expected value, e.g. `("console", "module", "name", "do_something")` checks that `entity.console.module.name` equals `"do_something"`.
+
+??? example "**Example**: Setting a *command* as applicable only for the *module* '`my/do_something`'"
 
         :::python
         class DoIt(Command):
-            applies_to = [("console", "module", "name", "do_something")]
+            level = "module"
+            applies_to = ["my/do_something"]
             [...]
             def run(self):
                 [...]
+
+<br>
+
+## Conditional entities
+
+An entity can define a `condition` method, evaluated once when the entities are loaded (with no console bound yet). When it returns `False`, the entity is left out, as if it was not defined. Unlike requirements, a condition does not make the entity appear as disabled in `show issues`.
+
+??? example "**Example**: A command only loaded in development mode"
+
+        :::python
+        class Inspect(Command):
+            """ Inspect something """
+            def condition(self):
+                return getattr(Console, "_dev_mode", False)
+            [...]
 
 <br>
 
