@@ -68,7 +68,7 @@ jobs:
       cov_badge_path: docs/coverage.svg
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python
+    - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v7
       with:
         python-version: "3.13"
