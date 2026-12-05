@@ -62,8 +62,12 @@ class Model(BaseModel):
     @classmethod
     def set(cls, **items):
         """ Insert or update a record. """
-        items["updated"] = datetime.datetime.now()
-        return super(Model, cls).get_or_create(**items)
+        items.pop("updated", None)
+        obj, created = super(Model, cls).get_or_create(**items)
+        if not created:
+            obj.updated = datetime.datetime.now()
+            obj.save()
+        return obj, created
 
 
 class StoreExtension(Entity, metaclass=MetaEntityBase):

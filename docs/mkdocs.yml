@@ -1,10 +1,13 @@
 site_author: dhondta
-site_name: "SploitKit - Devkit for building Metasploit-like consoles"
+site_name: SploitKit
+site_description: Devkit for building Metasploit-like consoles
+site_url: https://python-sploitkit.readthedocs.io
 repo_url: https://github.com/dhondta/python-sploitkit
-copyright: Copyright &copy; 2019-2023 Alexandre D'Hondt
+edit_uri: edit/main/docs/pages/
+copyright: Copyright &copy; 2019 Alexandre D'Hondt
 docs_dir: pages
 nav:
-  - Introduction: index.md
+  - Home: index.md
   - 'Getting started': quickstart.md
   - Design: design.md
   - Classes:
@@ -21,6 +24,7 @@ nav:
     - Models: base/models.md
   - 'Real-life examples':
     - 'DroneSploit': examples/dronesploit.md
+  - Contributing: contributing.md
 extra:
   generator: false
   social:
@@ -40,27 +44,32 @@ extra_css:
   - css/extra.css
 theme:
   name: material
+  logo: img/logo.png
+  favicon: img/icon.png
   palette:
     - scheme: default
       toggle:
-        icon: material/brightness-7 
+        icon: material/brightness-7
         name: Switch to dark mode
     - scheme: slate
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
   features:
+    - content.code.copy
     - navigation.indexes
+    - navigation.sections
     - navigation.top
-    - toc.integrate
-  logo: img/logo.png
-  favicon: img/icon.png
+    - toc.follow
 use_directory_urls: false
 markdown_extensions:
   - admonition
-  - codehilite:
-      linenums: true
+  - attr_list
+  - def_list
   - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
   - pymdownx.superfences
+  - tables
   - toc:
       permalink: true

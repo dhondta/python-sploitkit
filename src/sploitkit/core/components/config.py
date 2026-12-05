@@ -139,24 +139,25 @@ class Config(dict):
         """ Return Option instance from key. """
         return self._d[key.name if isinstance(key, Option) else key][0]
     
-    def _setkey(self, key, value):
+    def _setkey(self, key, value, validate=True):
         """ Proxy method for setting a key-value as a validated Option instance. """
         key = tmp = self._getkey(key)
         # get an existing instance or the new one
         key = key.bind(self if not hasattr(key, "config") else key.config)
         if tmp is not key:
             del tmp  # if an instance already existed, remove the new one
-            key.config._setkey(key, value)
+            key.config._setkey(key, value, validate)
             return key
+        # validate the new value first, so that an invalid one does not replace the current one
+        if validate and value is not None and not key.validate(value):
+            raise ValueError(f"Invalid value '{value}' for key '{key.name}'")
         # keep track of the previous value
         try:
             key.old_value = key.value
         except (KeyError, ValueError):
             key.old_value = None
-        # then assign the new one if it is valid
+        # then assign the new one
         self._d[key.name] = (key, value)
-        if value is not None and not key.validate(value):
-            raise ValueError(f"Invalid value '{value}' for key '{key.name}'")
         super(Config, self).__setitem__(key, value)
         return key
     
@@ -181,9 +182,12 @@ class Config(dict):
         from itertools import chain
         l = [k for k in self._d.keys()]
         if glob:
+            # only keep the options that can be set as global, including those already set globally
+            l = []
             for k in chain(self._d.keys(), Config._g.keys()):
                 try:
-                    getattr(l, ["remove", "append"][self.option(k).glob])(k)
+                    if self.option(k).glob and k not in l:
+                        l.append(k)
                 except KeyError:
                     pass
         for k in sorted(l):
@@ -212,7 +216,8 @@ class Config(dict):
     
     def setdefault(self, key, value=None):
         """ Custom method for forcing the use of the modified __setitem__. """
-        if key not in self:
+        # note: the dictionary's own keys are Option instances, hence check the names
+        if (key.name if isinstance(key, Option) else key) not in self._d:
             self._setkey(key, value)  # this avoids triggering callbacks (on the contrary of self[key]) !
         return self[key]
     
@@ -230,13 +235,16 @@ class Config(dict):
             if len(args) > 1:
                 raise TypeError("update expected at most 1 argument, got %d" % len(args))
             d = args[0]
+            # values from another Config were validated when they were set ; not validating them again matters as
+            #  configs are merged at every access to an entity's config (e.g. TEXT_EDITOR's validation runs 'which')
+            validate = not isinstance(d, Config)
             for k in (d.options() if isinstance(d, Config) else d.keys() if isinstance(d, dict) else []):
-                k = self._setkey(k, d[k])  # this avoids triggering callbacks (on the contrary of self[key]) !
+                k = self._setkey(k, d[k], validate)  # this avoids triggering callbacks (on the contrary of self[key]) !
                 k.default = d[k]
         # important note: this way, this will cause Option instances to be bound to THIS Config instance, with their
         #                  default attribute values (description, required, ...)
         for k, v in kwargs.items():
-            k, self._setkey(k, v)  # this avoids triggering callbacks (on the contrary of self[key]) !
+            k = self._setkey(k, v)  # this avoids triggering callbacks (on the contrary of self[key]) !
             k.default = v
     
     @property
@@ -394,8 +402,7 @@ class Option(object):
         except AttributeError:  # occurs e.g. if value is already a bool
             pass
         # then try to transform using the user-defined function
-        if isinstance(self.transform, type(lambda:0)) and self.transform.__name__ == (lambda:0).__name__:
-            value = self.transform(value)
+        value = self.transform(value)  # identity when no transform function was given
         return value
 
 

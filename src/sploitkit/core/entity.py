@@ -1,7 +1,6 @@
 # -*- coding: UTF-8 -*-
 import gc
 import re
-from collections import OrderedDict
 from importlib.util import find_spec
 from inspect import getfile, getmro
 from shutil import which
@@ -91,7 +90,7 @@ def load_entities(entities, *sources, **kwargs):
                     bc = list(filter(lambda _: _.__name__.lower() == bn, entities))[0]  # [b]ackref [c]lass
                     if a and getattr(c, a, None):
                         c = getattr(c, a)
-                    setattr(c, bn, lambda: bc._instance)
+                    setattr(c, bn, lambda bc=bc: bc._instance)  # bind bc now (late binding in the loop)
     # then trigger garbage collection (for removed classes)
     gc.collect()
 
@@ -235,7 +234,8 @@ class Entity(object):
                     raise ValueError("Bad file requirements (should be a list/set/tuple)")
                 for fpath in v:
                     not_, fpath = _unpackv(fpath)
-                    if not _checkv(lambda p: Path(cls.__file__).parent.joinpath(p).exists(), fpath, not_):
+                    src = Path(getattr(cls, "__file__", None) or getfile(cls)).parent
+                    if not _checkv(lambda p: src.joinpath(p).exists(), fpath, not_):
                         errors.setdefault('file', [])
                         errors['file'].append((fpath, not_))
                         cls._enabled = False
@@ -253,11 +253,14 @@ class Entity(object):
                     if isinstance(module, tuple):
                         module, package = module
                         not_, module = _unpackv(module)
-                        found = find_spec(module, package)
                     else:
                         not_, module = _unpackv(module)
-                        package = module
-                        found = find_spec(module)
+                        package = None
+                    try:
+                        found = find_spec(module, package)
+                    except (ImportError, ValueError):  # e.g. the parent package of a dotted name is missing
+                        found = None
+                    package = package or module
                     if not _checkv(lambda _: found is not None, "", not_):
                         errors.setdefault('python', [])
                         errors['python'].append((package, not_))
@@ -347,7 +350,7 @@ class Entity(object):
                         not_, package = _unpackv(package)
                     else:
                         raise ValueError("Bad system requirements (should be a list)")
-                    if which(tool) is None:
+                    if not _checkv(lambda t: which(t) is not None, tool, not_):
                         if package is None:
                             errors.setdefault("tools", [])
                             errors["tools"].append((tool, not_))
@@ -460,7 +463,7 @@ class Entity(object):
                     return f"'{item[0]}' state key is expected to have value '{item[2]}' at least once"
         # list issues using the related class method
         t = "\n"
-        d = OrderedDict()
+        d = {}
         # this regroups class names for error dictionaries that are the same in order to aggregate issues
         for cname, scname, errors in Entity.issues(subcls_name, category):
             e = str(errors)
@@ -499,7 +502,7 @@ class Entity(object):
         """ List issues encountered while checking all the entities. """
         cls.check()
         sc = Entity._subclasses
-        for c, l in sc.items() if cls is Entity else [cls, cls.subclasses] if cls in sc.keys() \
+        for c, l in sc.items() if cls is Entity else [(cls, cls.subclasses)] if cls in sc.keys() \
                                                 else [(cls._entity_class, [cls])]:
             for subcls in l:
                 e = {}
@@ -615,7 +618,13 @@ class MetaEntityBase(type):
     @property
     def identifier(self):
         """ Compute a unique identifier for this entity subclass. """
-        f = Path(getattr(self, "__file__", getfile(self)))
+        # cached in the class' own dictionary (not inherited by subclasses) as it is computed for every registered
+        #  entity each time a new entity is checked for registration
+        try:
+            return self.__dict__['_identifier']
+        except KeyError:
+            pass
+        f = Path(getattr(self, "__file__", None) or getfile(self))
         d, fn = f.dirname, f.filename
         if len(d.parts) > 0 and d.parts[-1] == "__pycache__":
             parts = fn.split(".")
@@ -623,14 +632,14 @@ class MetaEntityBase(type):
                 parts.pop(-2)
             parts[-1] = "py"
             f = d.parent.joinpath(".".join(parts))
-        return str(f), self.__name__
-    
+        self._identifier = i = (str(f), self.__name__)
+        return i
+
     @property
     def registered(self):
         """ Boolean indicating if the entity is already registered. """
-        e = self._entity_class
-        Entity._subclasses.setdefault(e, [])
-        return self.identifier in [x.identifier for x in Entity._subclasses[e]]
+        i = self.identifier
+        return any(x.identifier == i for x in Entity._subclasses.setdefault(self._entity_class, []))
     
     @property
     def subclasses(self):

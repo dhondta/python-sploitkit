@@ -16,7 +16,8 @@ class Recorder(object):
     
     def save(self, text):
         """ Save the given text to the record file. """
-        if self.enabled and text.split()[0] not in self._filter:
+        tokens = text.split()
+        if self.enabled and len(tokens) > 0 and tokens[0] not in self._filter:
             self.__file.append_line(text)
     
     def start(self, filename, overwrite=False):

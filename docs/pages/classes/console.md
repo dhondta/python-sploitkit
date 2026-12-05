@@ -50,7 +50,7 @@ A console can be tuned in the following way using some class attributes :
                 'name':   "#ff0000",
             }
     
-    ![](/img/console-prompt.png "Prompt rendered")
+    ![](../img/console-prompt.png "Prompt rendered")
 
 <br>
 

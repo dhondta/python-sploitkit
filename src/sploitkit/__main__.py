@@ -46,7 +46,7 @@ class CommandWithOneArg(Command):
         #TODO: compute the list of possible values
         return []
 
-    def run(self):
+    def run(self, value):
         #TODO: compute results here
         pass
 
@@ -68,7 +68,7 @@ class CommandWithTwoArgs(Command):
         #TODO: compute the list of possible values taking the key into account
         return []
 
-    def run(self):
+    def run(self, key, value=None):
         #TODO: compute results here
         pass
 """
@@ -114,4 +114,11 @@ def main():
     if args.todo:
         for k, v in p.todo.items():
             print("- [%s] %s" % (k, v))
+
+
+# support "python -m sploitkit" ; __name__ is overwritten above (for Tinyscript), hence it cannot tell whether this
+#  module is run or imported (the "sploitkit" console script imports it, then calls main())
+import sys as _sys
+if getattr(_sys.modules.get("__main__"), "main", None) is main:
+    main()
 

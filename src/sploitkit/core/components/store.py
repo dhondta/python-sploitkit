@@ -110,8 +110,12 @@ class Store(SqliteDatabase):
     
     def get_model(self, name, base=False):
         """ Get a model class from its name. """
-        return self._pool._entity_class.get_subclass("model", name) or \
-               self._pool._entity_class.get_subclass("basemodel", name)
+        # get_subclass raises an error (not None) when the name is unknown, so try each model kind in turn
+        for kind in ["model", "basemodel"]:
+            try:
+                return self._pool._entity_class.get_subclass(kind, name)
+            except (KeyError, ValueError):
+                pass
     
     def snapshot(self, save=True):
         """ Snapshot the store in order to be able to get back to this state afterwards if the results are corrupted by

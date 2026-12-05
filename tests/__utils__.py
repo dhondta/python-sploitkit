@@ -3,9 +3,18 @@
 """Test utility functions.
 
 """
+import atexit
+import os
 import pytest
 import re
+import shutil
 import sys
+import tempfile
+
+# isolate the tests, including the console subprocesses, from the user's home folder (APP_FOLDER and WORKSPACE are in ~)
+HOME = os.environ['HOME'] = tempfile.mkdtemp(prefix="sploitkit-tests-")
+atexit.register(shutil.rmtree, HOME, ignore_errors=True)
+
 from peewee import DoesNotExist
 from subprocess import Popen, PIPE
 from tinyscript.helpers import ClassRegistry, Path
@@ -20,14 +29,13 @@ import testsploit.main
 from testsploit.main import MySploitConsole
 
 
-__all__ = ["CONSOLE", "execute", "patch", "rcfile", "reset_entities", "BaseModel", "Command", "Console", "DoesNotExist",
-           "Entity", "Model", "Module", "StoreExtension", "TestCase"]
+__all__ = ["CONSOLE", "HOME", "execute", "patch", "rcfile", "reset_entities", "BaseModel", "Command", "Console",
+           "DoesNotExist", "Entity", "Model", "Module", "Path", "StoreExtension", "TestCase"]
 
 
+# APP_FOLDER (~/.mysploit) and WORKSPACE (~/Notes) default to the temporary HOME, shared with the console subprocesses
 try:
-    CONSOLE = MySploitConsole()
-    CONSOLE.config['APP_FOLDER'] = "testsploit/workspace"
-    CONSOLE.config['WORKSPACE'] = "testsploit/workspace"
+    CONSOLE = MySploitConsole("MySploit")
 except:
     CONSOLE = MySploitConsole.parent
 FILE = ".commands.rc"
@@ -47,7 +55,7 @@ def execute(*commands):
 
 def rcfile(rcfile, debug=False):
     """ Execute commands using a rcfile. """
-    cmd = f"cd {Path(testsploit.main.__file__).dirname}/testsploit && python3 main.py --rcfile {rcfile}"
+    cmd = f"cd {Path(testsploit.main.__file__).dirname} && {sys.executable} main.py --rcfile {rcfile}"
     if debug:
         cmd += " -v"
     out, err = Popen(cmd, stdout=PIPE, stderr=PIPE, shell=True).communicate()

@@ -3,43 +3,66 @@
 
 name: build
 
-env:
-  package: sploitkit
-
 on:
   push:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      package: ${{ steps.pkg.outputs.package }}
+      pypi_url: ${{ steps.pkg.outputs.pypi_url }}
+    steps:
+      - name: Compute package name from the repository's
+        id: pkg
+        run: |
+          name="${GITHUB_REPOSITORY##*/}"
+          echo "package=${name#python-}" >> $GITHUB_OUTPUT
+          echo "pypi_url=https://pypi.org/p/${name#python-}" >> $GITHUB_OUTPUT
   build:
+    needs: prepare
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      package: ${{ needs.prepare.outputs.package }}
+      cov_python_version: "3.13"
     steps:
     - uses: actions/checkout@v7
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
-    - name: Install pandoc
-      run: sudo apt-get install -y pandoc
     - name: Install ${{ env.package }}
       run: |
         python -m pip install --upgrade pip
-        python -m pip install pytest pytest-cov coverage
+        python -m pip install pytest pytest-cov
         pip install -r requirements.txt
         pip install .
     - name: Test ${{ env.package }} with pytest
       run: |
-        export PYTHONPATH=$PYTHONPATH:$(pwd)/../tests/
-        pytest --cov=$package
+        pytest --cov=$package --cov-report=xml
+    - name: Upload coverage report
+      if: matrix.python-version == env.cov_python_version
+      uses: actions/upload-artifact@v7
+      with:
+        name: coverage-report
+        path: coverage.xml
   coverage:
+    # only publish the badge for commits on main (not for pull requests)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     env:
       cov_badge_path: docs/coverage.svg
@@ -48,66 +71,70 @@ jobs:
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v7
       with:
-        python-version: "3.12"
-    - name: Install pandoc
-      run: sudo apt-get install -y pandoc notification-daemon
-    - name: Install ${{ env.package }}
-      run: |
-        python -m pip install --upgrade pip
-        python -m pip install pytest pytest-cov
-        pip install -r requirements.txt
-        pip install .
-    - name: Make coverage badge for ${{ env.package }}
+        python-version: "3.13"
+    - name: Download coverage report
+      uses: actions/download-artifact@v8
+      with:
+        name: coverage-report
+    - name: Make coverage badge
       run: |
         pip install genbadge[coverage]
-        export PYTHONPATH=$PYTHONPATH:$(pwd)/../tests/
-        pytest --cov=$package --cov-report=xml
         genbadge coverage -i coverage.xml -o $cov_badge_path
-    - name: Verify Changed files
-      uses: tj-actions/verify-changed-files@v20
-      id: changed_files
-      with:
-        files: ${{ env.cov_badge_path }}
-    - name: Commit files
-      if: steps.changed_files.outputs.files_changed == 'true'
+    - name: Push coverage badge
       run: |
+        # keep the badge alone on an orphan branch so that main is never modified by the workflow
         git config --local user.email "github-actions[bot]@users.noreply.github.com"
         git config --local user.name "github-actions[bot]"
+        if git fetch --depth=1 origin coverage-badge 2>/dev/null && \
+           git show FETCH_HEAD:$cov_badge_path | cmp -s - $cov_badge_path; then
+          echo "Coverage badge unchanged"
+          exit 0
+        fi
+        git checkout --orphan coverage-badge
+        git rm -rqf --cached .
         git add $cov_badge_path
-        git commit -m "Updated coverage.svg"
-    - name: Push changes
-      if: steps.changed_files.outputs.files_changed == 'true'
-      uses: ad-m/github-push-action@master
-      with:
-        github_token: ${{ secrets.github_token }}
-        branch: ${{ github.ref }}
+        git commit -m "Update coverage badge"
+        git push origin coverage-badge --force
   deploy:
+    # only release from main, never from pull requests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment:
+      name: pypi
+      url: ${{ needs.prepare.outputs.pypi_url }}
+    permissions:
+      contents: read
+      id-token: write  # for PyPI trusted publishing (OIDC)
     runs-on: ubuntu-latest
-    needs: coverage
+    needs: [prepare, build]
+    env:
+      package: ${{ needs.prepare.outputs.package }}
     steps:
     - uses: actions/checkout@v7
+    - name: Check whether the version is already on PyPI
+      # comparing with PyPI (not with the previous commit) also releases a version whose push did not trigger a deploy
+      id: version
+      run: |
+        version=$(tr -d '[:space:]' < src/$package/VERSION.txt)
+        status=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 "https://pypi.org/pypi/$package/$version/json")
+        case "$status" in
+          200) echo "Version $version is already on PyPI" ; echo "new=false" >> "$GITHUB_OUTPUT" ;;
+          404) echo "Version $version is not on PyPI yet" ; echo "new=true" >> "$GITHUB_OUTPUT" ;;
+          *)   echo "::error::Unexpected HTTP status $status from PyPI" ; exit 1 ;;
+        esac
+    - if: steps.version.outputs.new == 'true'
+      name: Set up Python
+      uses: actions/setup-python@v7
       with:
-        fetch-depth: 0
-    - name: Check for version change
-      uses: dorny/paths-filter@v4
-      id: filter
-      with:
-        filters: |
-          version:
-            - '**/VERSION.txt'
-    - if: steps.filter.outputs.version == 'true'
+        python-version: "3.13"
+    - if: steps.version.outputs.new == 'true'
       name: Cleanup README
       run: |
         sed -ri 's/^(##*)\s*:.*:\s*/\1 /g' README.md
         awk '{if (match($0,"## Supporters")) exit; print}' README.md > README
         mv -f README README.md
-    - if: steps.filter.outputs.version == 'true'
-      name: Build ${{ env.package }} package
-      run: python3 -m pip install --upgrade build && python3 -m build
-    - if: steps.filter.outputs.version == 'true'
-      name: Upload ${{ env.package }} to PyPi
+    - if: steps.version.outputs.new == 'true'
+      name: Build ${{ needs.prepare.outputs.package }} package
+      run: python -m pip install --upgrade build && python -m build
+    - if: steps.version.outputs.new == 'true'
+      name: Publish to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1
-      with:
-        password: ${{ secrets.PYPI_API_TOKEN }}
-        verbose: true
-        verify_metadata: false

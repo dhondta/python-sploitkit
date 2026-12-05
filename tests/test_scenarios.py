@@ -49,6 +49,8 @@ class TestScenarios(TestCase):
         self.assertIn("WORKSPACE", out[0][1])
     
     def test_show_projects(self):
+        # the "projects" key is only available when the workspace holds at least one project
+        Path(HOME).joinpath("Notes", "test-project").mkdir(parents=True, exist_ok=True)
         out, err = execute("show projects")
         self.assertEqual(err, "")
         self.assertIn("Existing projects", out[0][1])

@@ -1,14 +1,309 @@
 #!/usr/bin/env python
 # -*- coding: UTF-8 -*-
-"""Core entity assets' tests.
+"""Console components' tests.
 
 """
+from prompt_toolkit.document import Document
+from prompt_toolkit.validation import ValidationError
 from sploitkit.core.components import *
+from sploitkit.core.components.config import ProxyConfig, ROption
+from sploitkit.core.components.files import _walk_files
+from sploitkit.core.components.jobs import JobsPool
+from sploitkit.core.components.recorder import Recorder
+from sploitkit.core.components.sessions import SessionsManager
 
 from __utils__ import *
 
 
-class TestComponents(TestCase):
+def completions(text, console=None):
+    """ Get the completion texts for the given prompt input. """
+    c = (console or CONSOLE)._session.completer
+    return [x.text for x in c.get_completions(Document(text), None)]
+
+
+class TestCompleter(TestCase):
+    def test_command_completion(self):
+        self.assertIn("help", completions(""))
+        self.assertIn("help", completions("he"))
+        self.assertNotIn("show", completions("he"))
+        self.assertEqual(completions("does-not-exist "), [])
+        # more than three tokens cannot be completed
+        self.assertEqual(completions("set A B C D"), [])
+
+    def test_key_value_completion(self):
+        self.assertIn("DEBUG", completions("set "))
+        self.assertEqual(completions("set DEB"), ["DEBUG"])
+        self.assertIn("true", completions("set DEBUG "))
+        self.assertEqual(completions("set DEBUG tr"), ["true"])
+
+    def test_value_quoting(self):
+        # a value containing a space is quoted, so that it is tokenized as a single argument
+        for name in ["test-project", "test project"]:
+            CONSOLE.workspace.joinpath(name).mkdir(parents=True, exist_ok=True)
+        self.assertIn("test-project", completions("select "))
+        self.assertIn('"test project"', completions("select "))
+        self.assertIn('"test project"', completions("select test"))
+        self.assertEqual(CONSOLE._get_tokens('select "test project"'), ["select", "test project"])
+
+
+class TestConfig(TestCase):
+    def test_option(self):
+        o = Option("TEST", "test option", True)
+        self.assertEqual(str(o), "<TEST[Y]>")
+        self.assertEqual(repr(o), str(o))
+        self.assertRaises(Exception, getattr, o, "input")  # unbound
+        self.assertRaises(ValueError, Option, "TEST", choices=[1], suggestions=[2])
+        self.assertRaises(Exception, Option, "TEST", validate="not a function")
+        self.assertEqual(Option("TEST", choices=bool).choices, ["true", "false"])
+        self.assertEqual(Option("TEST", choices=lambda: [1, 2]).choices, [1, 2])
+        self.assertEqual(Option("TEST", choices=lambda o: [o.name]).choices, ["TEST"])
+
+    def test_option_value(self):
+        c = Config({
+            Option("BOOL"): "TRUE",
+            Option("INT"): "42",
+            Option("REQUIRED", required=True): None,
+            Option("TRANSFORMED", transform=lambda s, v: str(v).upper()): "abc",
+            Option("WORKSPACE"): "~/test",
+        })
+        self.assertIs(c.option("BOOL").value, True)
+        self.assertEqual(c.option("INT").value, 42)
+        self.assertRaises(ValueError, getattr, c.option("REQUIRED"), "value")
+        self.assertEqual(c.option("TRANSFORMED").value, "ABC")
+        self.assertEqual(c.option("WORKSPACE").value, str(Path(HOME).joinpath("test")))
+
+    def test_config(self):
+        c = Config({Option("CHOICE", choices=["a", "b"]): "a"}, OTHER="value")
+        self.assertEqual(list(c.keys()), ["CHOICE", "OTHER"])
+        self.assertEqual(c["OTHER"], "value")
+        self.assertEqual(c.option("OTHER").default, "value")
+        self.assertRaises(ValueError, c.__setitem__, "CHOICE", "c")
+        self.assertEqual(c["CHOICE"], "a")  # an invalid value does not replace the current one
+        c["CHOICE"] = "b"
+        self.assertEqual(c["CHOICE"], "b")
+        self.assertEqual(c.option("CHOICE").old_value, "a")
+        self.assertEqual([i[0] for i in c.items()], ["CHOICE", "OTHER"])
+        self.assertEqual(c.setdefault("OTHER", "new"), "value")
+        self.assertEqual(c.setdefault("NEW", "new"), "new")
+        self.assertRaises(TypeError, c.update, {}, {})
+        self.assertRaises(KeyError, c.__getitem__, "DOES_NOT_EXIST")
+        self.assertRaises(KeyError, c.option, "DOES_NOT_EXIST")
+        c2 = Config()
+        c2.copy(c, "CHOICE")
+        self.assertEqual(c2["CHOICE"], "b")
+        del c["OTHER"]
+        self.assertIsNone(c["OTHER"])
+        self.assertFalse(c.bound)
+        self.assertRaises(AttributeError, getattr, c, "console")
+        self.assertIsNotNone(str(c))
+
+    def test_config_callbacks(self):
+        calls = []
+        c = Config({Option("CB", set_callback=lambda o: calls.append(("set", o.value)),
+                           unset_callback=lambda o: calls.append(("unset", o.value))): "a"})
+        c["CB"] = "a"  # unchanged, hence no callback
+        self.assertEqual(calls, [])
+        c["CB"] = "b"
+        c["CB", True] = "b"  # forced
+        del c["CB"]
+        # unsetting resets the value (hence the set callback) then runs the unset callback
+        self.assertEqual(calls, [("set", "b"), ("set", "b"), ("set", None), ("unset", None)])
+        # a callback returning a value replaces the input value (after validation)
+        c = Config({Option("CB", choices=["x", "y"], set_callback=lambda o: "y"): "x"})
+        c["CB"] = "x"
+        self.assertEqual(c["CB"], "x")
+        c["CB", True] = "x"
+        self.assertEqual(c["CB"], "y")
+
+    def test_global_options(self):
+        c = Config({Option("GLOBAL"): None, Option("LOCAL", glob=False): None})
+        self.assertEqual(list(c.keys(True)), ["GLOBAL"])
+        c.setglobal("GLOBAL", "value")
+        try:
+            self.assertEqual(c.option("GLOBAL").value, "value")  # the global value replaces the default one
+        finally:
+            c.unsetglobal("GLOBAL")
+        self.assertIsNone(c.option("GLOBAL").value)
+
+    def test_proxy_config(self):
+        c1, c2 = Config({Option("A"): "1"}), Config({Option("B"): "2", Option("A"): "3"})
+        p = ProxyConfig(c1) + c2
+        self.assertEqual(p.configs, [c1, c2])
+        self.assertEqual(p["A"], "1")
+        self.assertEqual(p["B"], "2")
+        self.assertIsNone(p.get("C"))
+        self.assertRaises(KeyError, p.__getitem__, "C")
+        self.assertIs(p.option("B").config, c2)
+        self.assertRaises(KeyError, p.option, "C")
+        self.assertEqual(sorted(p.keys()), ["A", "B"])
+        p["B"] = "4"
+        self.assertEqual(c2["B"], "4")
+        p["C"] = "5"  # new keys go to the first config
+        self.assertEqual(c1["C"], "5")
+        self.assertIn("A", str(p))
+        self.assertIsInstance(c1 + c2, ProxyConfig)
+        del p["A"]
+        self.assertIsNone(c1["A"])
+        self.assertIsNone(c2["A"])
+        self.assertRaises(AttributeError, getattr, p, "does_not_exist")
+
+    def test_reset_option(self):
+        self.assertTrue(ROption._reset)
+        self.assertFalse(Option._reset)
+
+
+class TestFiles(TestCase):
+    def setUp(self):
+        self.files = CONSOLE._files
+        self.ws = CONSOLE.workspace
+
+    def test_list(self):
+        self.ws.joinpath("sub").mkdir(parents=True, exist_ok=True)
+        for f in ["b.txt", "a.txt", "sub/c.txt", "history"]:
+            self.ws.joinpath(f).write_text("test")
+        l = [str(f) for f in self.files.list]
+        # files first, sorted, then subfolders ; console's own files (history, store.db, ...) are excluded
+        self.assertLess(l.index("a.txt"), l.index("b.txt"))
+        self.assertLess(l.index("b.txt"), l.index("sub/c.txt"))
+        for f in l:
+            self.assertNotIn(Path(f).name, ["history", "store.db"])
+        self.assertEqual(list(_walk_files(str(self.ws.joinpath("does_not_exist")))), [])
+
+    def test_get_and_save(self):
+        src = self.ws.joinpath("source.txt")
+        src.write_text("content")
+        loc = f"file://{src}"
+        self.files.get(loc)
+        self.assertEqual(self.files[loc], b"content")
+        self.assertEqual(self.files.get(loc), b"content")  # cached
+        dst = self.ws.joinpath("copy.txt")
+        self.files.save(loc, str(dst))
+        self.assertEqual(dst.read_text(), "content")
+        self.files._file(loc)
+        self.assertEqual(self.files[loc], b"content")
+        self.assertRaises(ValueError, self.files.get, "unknown://test")
+
+    def test_page_and_view(self):
+        if CONSOLE.config['TEXT_VIEWER'] is None:
+            self.skipTest("no text viewer installed")
+        self.assertRaises(OSError, self.files.page, str(self.ws.joinpath("does_not_exist")))
+        with patch("sploitkit.core.components.files.call") as call:
+            self.files.page_text("test")
+            self.assertEqual(call.call_count, 1)
+            # a registered resource is paged from memory, and not from the workspace
+            self.files["resource"] = b"content"
+            try:
+                self.files.view("resource")
+            finally:
+                del self.files["resource"]
+            self.assertEqual(call.call_count, 2)
+            self.ws.joinpath("view.txt").write_text("test")
+            self.files.view("view.txt")
+            self.assertEqual(call.call_args[0][0][-1], str(self.ws.joinpath("view.txt")))
+            self.ws.joinpath("view.md").write_text("# Title")
+            self.files.view("view.md")
+            self.assertEqual(call.call_count, 4)
+
+    def test_edit(self):
+        if CONSOLE.config['TEXT_EDITOR'] is None:
+            self.skipTest("no text editor installed")
+        with patch("sploitkit.core.components.files.call") as call:
+            self.files.edit("edited.txt")
+            call.assert_called_once()
+        self.assertTrue(self.ws.joinpath("edited.txt").is_file())
+
+    def test_tempdir(self):
+        self.assertTrue(Path(str(self.files.tempdir)).is_dir())
+
+
+class TestJobs(TestCase):
+    def setUp(self):
+        self.jobs = JobsPool()
+
+    def test_call(self):
+        self.assertEqual(self.jobs.call("true"), 0)
+        self.assertNotEqual(self.jobs.call(["false"]), 0)
+
+    def test_run(self):
+        self.assertEqual(self.jobs.run("echo test"), ("test", ""))
+        self.assertEqual(self.jobs.run("cat", stdin="input"), ("input", ""))
+        self.assertEqual(self.jobs.run("echo test >&2", shell=True), ("", "test"))
+        self.assertEqual(self.jobs.run(["printf", "\x1b[31mred\x1b[0m"]), ("red", ""))
+        self.assertIn("\x1b[31m", self.jobs.run(["printf", "\x1b[31mred\x1b[0m"], ansi_strip=False)[0])
+        self.assertEqual(self.jobs.run("echo test", no_debug=True), ("test", ""))
+
+    def test_run_timeout(self):
+        # the process is killed at timeout and the output produced so far is returned
+        out, err = self.jobs.run("sh -c 'echo before; sleep 10; echo after'", timeout=1)
+        self.assertEqual(out, "before")
+
+    def test_run_iter(self):
+        self.assertEqual(list(self.jobs.run_iter("printf 'a\\nb\\n'")), ["a\n", "b\n"])
+        self.assertEqual(list(self.jobs.run_iter("sh -c 'echo a; sleep 10'", timeout=0)), ["a\n"])
+
+    def test_background(self):
+        self.jobs.background("true")
+        self.jobs.background("sleep 10", subpool="test")
+        pool = dict(self.jobs)
+        self.assertEqual(len(pool[None]), 1)
+        self.assertEqual(len(pool["test"]), 1)
+        pool[None][0].wait()
+        self.jobs.free()  # a job finished with return code 0 is freed too
+        self.assertEqual(len(pool[None]), 0)
+        self.jobs.free("test")  # still running
+        self.assertEqual(len(pool["test"]), 1)
+        self.jobs.free("does_not_exist")
+        self.jobs.terminate("test")
+        self.assertEqual(len(pool["test"]), 0)
+        # every job is terminated, not one out of two
+        for _ in range(3):
+            self.jobs.background("sleep 10")
+        self.jobs.terminate()
+        self.assertEqual(len(pool[None]), 0)
+
+
+class TestRecorder(TestCase):
+    def test_recorder(self):
+        r = Recorder()
+        r.root_dir = str(CONSOLE.workspace)
+        self.assertFalse(r.enabled)
+        r.save("help")  # not recording
+        r.start("test-recorder", overwrite=True)
+        try:
+            self.assertTrue(r.enabled)
+            for c in ["help", "", "   ", "record stop"]:
+                r.save(c)
+        finally:
+            r.stop()
+        f = CONSOLE.workspace.joinpath("test-recorder.rc")
+        self.assertEqual(f.read_text().splitlines(), ["help"])
+        self.assertRaises(OSError, r.start, str(f))
+        r.start(str(f), overwrite=True)
+        r.stop()
+        self.assertFalse(r.enabled)
+
+
+class TestSessions(TestCase):
+    def test_sessions_manager(self):
+        m = SessionsManager()
+        self.assertEqual(len(m), 0)
+        s1, s2, s3 = object(), object(), object()
+        for s in [s1, s2]:
+            self.assertIs(m.new(s), s)
+        self.assertEqual(list(m), [(0, s1), (1, s2)])
+        self.assertIs(m["1"], s2)
+        del m[0]
+        self.assertEqual(list(m), [(1, s2)])
+        self.assertEqual(len(m), 1)
+        m.new(s3)  # takes the first free slot
+        self.assertEqual(list(m), [(0, s3), (1, s2)])
+        del m[1]
+        del m[0]
+        self.assertEqual(len(m), 0)
+        self.assertIsNotNone(m.shell(lambda *a, **kw: s1))
+
+
+class TestStore(TestCase):
     def test_store(self):
         s = CONSOLE._storage
         self.assertTrue(isinstance(s.extensions, list))
@@ -16,6 +311,10 @@ class TestComponents(TestCase):
         self.assertTrue(isinstance(s.basemodels, list))
         self.assertTrue(isinstance(s.models, list))
         self.assertFalse(s.volatile)
+        self.assertRaises(AttributeError, getattr, s, "does_not_exist")
+        self.assertRaises(AttributeError, getattr, s, "get_does_not_exist")
+        self.assertIsNotNone(s.get_model("NoteHost"))  # a BaseModel
+        self.assertIsNotNone(s.get_note_host)
         try:
             s.get_user(username="test")
         except DoesNotExist:
@@ -27,3 +326,19 @@ class TestComponents(TestCase):
         self.assertEqual(s._last_snapshot, 0)
         self.assertIsNone(s.snapshot(False))
 
+    def test_pool(self):
+        pool = CONSOLE._storage
+        p = CONSOLE.workspace.joinpath("test-pool.db")
+        db = pool.get(p)
+        self.assertIs(pool.get(str(p)), db)
+        pool.remove(db)
+        self.assertIsNot(pool.get(p), db)
+
+
+class TestValidator(TestCase):
+    def test_validator(self):
+        v = CONSOLE._session.validator
+        for text in ["", "help", "set DEBUG true"]:
+            self.assertIsNone(v.validate(Document(text)))
+        for text in ["does-not-exist", "set DEBUG", "set DEBUG whatever", "set BAD value"]:
+            self.assertRaises(ValidationError, v.validate, Document(text))
